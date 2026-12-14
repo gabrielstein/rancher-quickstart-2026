@@ -135,7 +135,7 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `libvirt_uri` | `qemu:///system` | KVM-Host, remote z. B. `qemu+ssh://root@host/system` |
 | `storage_pool` | `default` | libvirt-Pool für Disks |
 | `image_url` | openSUSE Leap 16.0 Minimal-VM Cloud | qcow2 mit cloud-init |
-| `network_mode` | `bridge` | `bridge` (LAN über `bridge_name`) oder `nat` |
+| `network_mode` | `bridge` | `bridge` (LAN) oder `nat` |
 | `libvirt_network_name` | `default` | vorhandenes libvirt-Netz im Bridge-Modus |
 | `bridge_name` | `br0` | Host-Bridge, nur wenn `libvirt_network_name = ""` |
 | `network_cidr` | `192.168.2.0/24` | Netz der VMs |
