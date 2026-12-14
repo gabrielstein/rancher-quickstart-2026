@@ -8,4 +8,8 @@ config:
         address: ${ip}/${prefix}
         gateway: ${gateway}
         dns_nameservers:
-          - ${gateway}
+%{ for d in dns_servers ~}
+          - ${d}
+%{ endfor ~}
+        dns_search:
+          - ${domain}

@@ -6,14 +6,14 @@ Ein einziges `terraform apply` erstellt:
 
 | VM | Rolle | IP (Standard) | RAM | Disk | OS |
 |---|---|---|---|---|---|
-| `rqs-rancher` | Rancher-Management (Single-Node RKE2 + Rancher) | 192.168.150.10 | 8 GB | 20 GB | openSUSE Leap 16.0 |
-| `rqs-cp-1..3` | Downstream RKE2: etcd + Control Plane | 192.168.150.11–13 | 8 GB | 20 GB | openSUSE Leap 16.0 |
-| `rqs-worker-1..2` | Downstream RKE2: Worker | 192.168.150.21–22 | 8 GB | 20 GB | openSUSE Leap 16.0 |
+| `rqs-rancher` | Rancher-Management (Single-Node RKE2 + Rancher) | 192.168.2.60 | 8 GB | 20 GB | openSUSE Leap 16.0 |
+| `rqs-cp-1..3` | Downstream RKE2: etcd + Control Plane | 192.168.2.61–63 | 8 GB | 20 GB | openSUSE Leap 16.0 |
+| `rqs-worker-1..2` | Downstream RKE2: Worker | 192.168.2.64–65 | 8 GB | 20 GB | openSUSE Leap 16.0 |
 
-Anschließend wird der 3+2-Cluster automatisch in Rancher **importiert** und ist dort verwaltbar.
+Die IPs .66–.70 bleiben als Reserve frei (z. B. für zusätzliche Worker). Anschließend wird der 3+2-Cluster automatisch in Rancher **importiert** und ist dort verwaltbar.
 
 ```
-                 KVM-Host (libvirt, NAT-Netz 192.168.150.0/24)
+                 LAN 192.168.2.0/24 (KVM-Host, Bridge br0)    
  ┌───────────────────────────────────────────────────────────────────┐
  │  rqs-rancher ── RKE2 (1 Node) ── cert-manager ── Rancher Prime    │
  │        │  verwaltet (Import)                                      │
@@ -48,7 +48,9 @@ Auf dem Rechner, auf dem du Terraform ausführst (idealerweise der KVM-Host selb
 - Ansible-core ≥ 2.16 (`pip install ansible-core`)
 - SSH-Key-Paar, Standard: `~/.ssh/id_ed25519(.pub)` (`ssh-keygen -t ed25519`)
 - Ressourcen: **48 GB RAM** und ca. **120 GB** Platz im Storage-Pool (Disks sind Thin-Provisioned)
-- Internetzugang aus dem libvirt-NAT-Netz (Images, RKE2, Helm-Charts, sslip.io-DNS)
+- Eine Linux-Bridge auf dem KVM-Host (Standard `br0`), die am LAN 192.168.2.0/24 hängt (siehe unten)
+- Die IPs **192.168.2.60–70** sind im LAN frei und liegen **außerhalb des DHCP-Bereichs** deines Routers
+- Internetzugang aus dem LAN (Images, RKE2, Helm-Charts, sslip.io-DNS)
 
 Für **Rancher Prime** zusätzlich:
 
@@ -69,14 +71,27 @@ make up                            # = terraform init + terraform apply
 Die Laufzeit liegt je nach Leitung bei ca. 20–30 Minuten. Am Ende zeigt Terraform:
 
 ```
-rancher_url = "https://rancher.192.168.150.10.sslip.io"
-nodes = { "rqs-cp-1" = "controlplane - 192.168.150.11", ... }
+rancher_url = "https://rancher.192.168.2.60.sslip.io"
+nodes = { "rqs-cp-1" = "controlplane - 192.168.2.61", ... }
 ```
 
 Öffne die `rancher_url` im Browser (Zertifikat ist selbstsigniert), melde dich mit **admin** und deinem `rancher_admin_password` an. Unter *Cluster Management* siehst du `local` (Rancher selbst) und `quickstart-rke2` (3 CP + 2 Worker).
 
-> Liegt dein Browser nicht auf dem KVM-Host, erreichst du das NAT-Netz z. B. per SSH-Tunnel:
-> `ssh -L 8443:192.168.150.10:443 user@kvm-host` und dann `rancher_hostname` passend setzen, oder ein geroutetes/bridged Netz verwenden.
+Da die VMs direkt im LAN hängen, erreichst du Rancher von jedem Rechner im Netz 192.168.2.0/24.
+
+## Netzwerk: Bridge `br0` auf dem KVM-Host
+
+Die VMs bekommen per cloud-init feste IPs und hängen über die Bridge direkt im LAN. Falls dein Host noch keine Bridge hat, z. B. mit NetworkManager (Interface-Name `enp3s0` anpassen):
+
+```bash
+nmcli con add type bridge ifname br0 con-name br0 ipv4.method auto
+nmcli con add type bridge-slave ifname enp3s0 master br0
+nmcli con down "Wired connection 1"; nmcli con up br0
+```
+
+Die Host-IP wandert dabei auf `br0`. Mach das am besten über die lokale Konsole, nicht über SSH.
+
+Ohne Bridge geht es auch mit `network_mode = "nat"`. Dann legt Terraform ein eigenes libvirt-NAT-Netz an. Wähle dafür ein anderes Netz als dein LAN (z. B. `network_cidr = "192.168.150.0/24"`), sonst kollidieren die Routen.
 
 ## Rancher Prime Key eintragen (VARS-Stelle)
 
@@ -119,7 +134,11 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `libvirt_uri` | `qemu:///system` | KVM-Host, remote z. B. `qemu+ssh://root@host/system` |
 | `storage_pool` | `default` | libvirt-Pool für Disks |
 | `image_url` | openSUSE Leap 16.0 Minimal-VM Cloud | qcow2 mit cloud-init |
-| `network_cidr` | `192.168.150.0/24` | NAT-Netz, das Terraform anlegt |
+| `network_mode` | `bridge` | `bridge` (LAN über `bridge_name`) oder `nat` |
+| `bridge_name` | `br0` | Bridge auf dem KVM-Host |
+| `network_cidr` | `192.168.2.0/24` | Netz der VMs |
+| `network_gateway` / `dns_servers` | `192.168.2.1` | Gateway und DNS der VMs |
+| `ip_range_start` / `ip_range_end` | `60` / `70` | IP-Bereich: Rancher = Start, dann CP, dann Worker |
 | `controlplane_count` / `worker_count` | `3` / `2` | Downstream-Topologie |
 | `vm_memory_mb` / `vm_disk_gb` / `vm_vcpu` | `8192` / `20` / `2` | Größe jeder VM |
 | `rke2_channel` / `rke2_version` | `stable` / leer | RKE2-Version (Downstream und Rancher-Node) |
@@ -140,7 +159,7 @@ export KUBECONFIG=$PWD/kubeconfig-rancher.yaml        # Rancher local-Cluster
 kubectl -n cattle-system get pods
 ```
 
-SSH auf die Nodes: `ssh rancher@192.168.150.11` (Benutzer über `ssh_user` änderbar).
+SSH auf die Nodes: `ssh rancher@192.168.2.61` (Benutzer über `ssh_user` änderbar).
 
 ## Nützliche Befehle
 
@@ -148,7 +167,7 @@ SSH auf die Nodes: `ssh rancher@192.168.150.11` (Benutzer über `ssh_user` ände
 make plan       # Änderungen ansehen
 make ansible    # nur Ansible erneut laufen lassen (idempotent)
 make output     # URL und IPs anzeigen
-make down       # alles wieder löschen (VMs, Disks, Netz)
+make down       # alles wieder löschen (VMs, Disks, ggf. NAT-Netz)
 ```
 
 ## Troubleshooting

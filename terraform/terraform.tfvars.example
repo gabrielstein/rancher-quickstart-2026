@@ -27,7 +27,16 @@ rancher_admin_password = "BitteSofortAendern2026!"
 
 # libvirt_uri  = "qemu+ssh://root@kvm-host/system"
 # storage_pool = "default"
-# network_cidr = "192.168.150.0/24"
+
+# Netzwerk: VMs direkt im LAN 192.168.2.0/24 mit festen IPs .60-.70
+#   .60 Rancher | .61-.63 Control Plane | .64-.65 Worker | .66-.70 Reserve
+network_mode    = "bridge"   # oder "nat"
+bridge_name     = "br0"      # Bridge auf dem KVM-Host
+network_cidr    = "192.168.2.0/24"
+network_gateway = "192.168.2.1"
+dns_servers     = ["192.168.2.1"]
+ip_range_start  = 60
+ip_range_end    = 70
 
 # VM-Größen (Vorgabe: 8 GB RAM, 20 GB Disk)
 # vm_memory_mb = 8192

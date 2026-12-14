@@ -30,10 +30,51 @@ variable "image_url" {
 # Netzwerk
 ############################################
 
-variable "network_cidr" {
-  description = "CIDR des NAT-Netzwerks, das Terraform in libvirt anlegt."
+variable "network_mode" {
+  description = "\"bridge\" = VMs direkt im LAN über eine Host-Bridge, \"nat\" = eigenes libvirt-NAT-Netz."
   type        = string
-  default     = "192.168.150.0/24"
+  default     = "bridge"
+
+  validation {
+    condition     = contains(["bridge", "nat"], var.network_mode)
+    error_message = "network_mode muss \"bridge\" oder \"nat\" sein."
+  }
+}
+
+variable "bridge_name" {
+  description = "Name der Linux-Bridge auf dem KVM-Host (nur network_mode = bridge)."
+  type        = string
+  default     = "br0"
+}
+
+variable "network_cidr" {
+  description = "Netz der VMs."
+  type        = string
+  default     = "192.168.2.0/24"
+}
+
+variable "network_gateway" {
+  description = "Default-Gateway der VMs (bridge-Modus). Im nat-Modus immer die .1 des Netzes."
+  type        = string
+  default     = "192.168.2.1"
+}
+
+variable "dns_servers" {
+  description = "DNS-Server der VMs. Leer = Gateway."
+  type        = list(string)
+  default     = ["192.168.2.1"]
+}
+
+variable "ip_range_start" {
+  description = "Letztes Oktett der ersten VM-IP (Rancher), danach Control Plane und Worker fortlaufend."
+  type        = number
+  default     = 60
+}
+
+variable "ip_range_end" {
+  description = "Letztes Oktett der höchsten erlaubten VM-IP."
+  type        = number
+  default     = 70
 }
 
 variable "network_domain" {

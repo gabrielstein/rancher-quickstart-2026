@@ -1,17 +1,26 @@
 locals {
   net_prefix_len = split("/", var.network_cidr)[1]
-  gateway        = cidrhost(var.network_cidr, 1)
+  is_nat         = var.network_mode == "nat"
+  gateway        = local.is_nat ? cidrhost(var.network_cidr, 1) : var.network_gateway
+  dns_servers    = (!local.is_nat && length(var.dns_servers) > 0) ? var.dns_servers : [local.gateway]
 
+  # Feste IPs aus dem Bereich ip_range_start..ip_range_end (Standard: .60-.70)
+  #   .60       Rancher
+  #   .61-.63   Control Plane
+  #   .64-.65   Worker
+  #   .66-.70   frei (Reserve)
+  node_count = 1 + var.controlplane_count + var.worker_count
+
+  rancher = {
+    format("%s-rancher", var.prefix) => { role = "rancher", ip = cidrhost(var.network_cidr, var.ip_range_start) }
+  }
   controlplanes = {
     for i in range(var.controlplane_count) :
-    format("%s-cp-%d", var.prefix, i + 1) => { role = "controlplane", ip = cidrhost(var.network_cidr, 11 + i) }
+    format("%s-cp-%d", var.prefix, i + 1) => { role = "controlplane", ip = cidrhost(var.network_cidr, var.ip_range_start + 1 + i) }
   }
   workers = {
     for i in range(var.worker_count) :
-    format("%s-worker-%d", var.prefix, i + 1) => { role = "worker", ip = cidrhost(var.network_cidr, 21 + i) }
-  }
-  rancher = {
-    format("%s-rancher", var.prefix) => { role = "rancher", ip = cidrhost(var.network_cidr, 10) }
+    format("%s-worker-%d", var.prefix, i + 1) => { role = "worker", ip = cidrhost(var.network_cidr, var.ip_range_start + 1 + var.controlplane_count + i) }
   }
 
   nodes = merge(local.controlplanes, local.workers, local.rancher)
@@ -31,7 +40,11 @@ locals {
 # Netzwerk
 ############################################
 
+# Nur im NAT-Modus legt Terraform ein eigenes libvirt-Netz an.
+# Im Bridge-Modus hängen die VMs direkt an der Host-Bridge (z.B. br0) im LAN.
 resource "libvirt_network" "net" {
+  count = local.is_nat ? 1 : 0
+
   name      = "${var.prefix}-net"
   mode      = "nat"
   domain    = var.network_domain
@@ -57,6 +70,13 @@ resource "libvirt_volume" "base" {
   pool   = var.storage_pool
   source = var.image_url
   format = "qcow2"
+
+  lifecycle {
+    precondition {
+      condition     = var.ip_range_start + local.node_count - 1 <= var.ip_range_end
+      error_message = "Zu viele VMs für den IP-Bereich ip_range_start..ip_range_end."
+    }
+  }
 }
 
 resource "libvirt_volume" "disk" {
@@ -89,8 +109,10 @@ resource "libvirt_cloudinit_disk" "init" {
   network_config = templatefile("${path.module}/templates/network_config.yaml.tpl", {
     mac     = local.macs[each.key]
     ip      = each.value.ip
-    prefix  = local.net_prefix_len
-    gateway = local.gateway
+    prefix      = local.net_prefix_len
+    gateway     = local.gateway
+    dns_servers = local.dns_servers
+    domain      = var.network_domain
   })
 }
 
@@ -112,10 +134,11 @@ resource "libvirt_domain" "vm" {
   }
 
   network_interface {
-    network_id     = libvirt_network.net.id
-    hostname       = each.key
+    network_id     = local.is_nat ? libvirt_network.net[0].id : null
+    bridge         = local.is_nat ? null : var.bridge_name
+    hostname       = local.is_nat ? each.key : null
+    addresses      = local.is_nat ? [each.value.ip] : null
     mac            = local.macs[each.key]
-    addresses      = [each.value.ip]
     wait_for_lease = false
   }
 
