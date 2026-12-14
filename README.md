@@ -43,7 +43,7 @@ Die IPs .66–.70 bleiben als Reserve frei (z. B. für zusätzliche Worker). Ans
 
 Auf dem Rechner, auf dem du Terraform ausführst (idealerweise der KVM-Host selbst):
 
-- KVM/libvirt läuft (`virsh list --all` funktioniert), Storage-Pool `default` existiert
+- KVM/libvirt läuft (`virsh list --all` funktioniert), Storage-Pool `default` existiert. Bei **SLE Micro / SL Micro** als Host vorher den Abschnitt *KVM-Host mit SLE Micro / SL Micro* durchgehen
 - Terraform ≥ 1.5 (oder OpenTofu)
 - Ansible-core ≥ 2.16 (`pip install ansible-core`)
 - SSH-Key-Paar, Standard: `~/.ssh/id_ed25519(.pub)` (`ssh-keygen -t ed25519`)
@@ -79,7 +79,27 @@ nodes = { "rqs-cp-1" = "controlplane - 192.168.2.61", ... }
 
 Da die VMs direkt im LAN hängen, erreichst du Rancher von jedem Rechner im Netz 192.168.2.0/24.
 
-## KVM-Host mit SL Micro 6.x (modulare libvirt-Dienste)
+## KVM-Host mit SLE Micro / SL Micro
+
+Dieser Abschnitt gilt, wenn dein KVM-Host **SUSE Linux Micro 6.x** (SL Micro) oder das ältere **SLE Micro 5.x** ist. Beide sind transaktionale Systeme: Pakete installierst du mit `transactional-update`, und Änderungen werden erst nach einem Neustart aktiv. Terraform, Ansible und `make` lassen sich dort nicht einfach installieren. Führe das Repo deshalb am besten auf deinem Arbeitsrechner aus und verbinde dich per SSH mit dem Host (siehe unten).
+
+### Welche libvirt-Variante läuft?
+
+```bash
+systemctl list-unit-files 'libvirtd*' 'virtproxyd*' 'virtqemud*'
+```
+
+- **`virtqemud` aktiv, kein `libvirtd`** (Standard bei SL Micro 6.x): weiter mit *Modulare libvirt-Dienste*.
+- **`libvirtd` vorhanden** (häufig bei SLE Micro 5.x): `systemctl enable --now libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket`. Damit existiert `/var/run/libvirt/libvirt-sock`, und du kannst direkt mit *Storage-Pool und Netz prüfen* weitermachen.
+
+Fehlt libvirt komplett, installiere die KVM-Pakete und starte neu:
+
+```bash
+transactional-update pkg install -t pattern kvm_server kvm_tools
+reboot
+```
+
+### Modulare libvirt-Dienste (virtproxyd)
 
 SL Micro startet libvirt nicht als einzelnen `libvirtd`, sondern als modulare Dienste (`virtqemud`, `virtnetworkd`, `virtstoraged`, …). Diese lauschen auf eigenen Sockets wie `/var/run/libvirt/virtqemud-sock`. Den klassischen Socket `/var/run/libvirt/libvirt-sock`, den der Terraform-Provider erwartet, stellt erst **`virtproxyd`** bereit. Fehlt er, bricht Terraform so ab:
 
@@ -87,7 +107,7 @@ SL Micro startet libvirt nicht als einzelnen `libvirtd`, sondern als modulare Di
 failed to connect: dial unix /var/run/libvirt/libvirt-sock: connect: no such file or directory
 ```
 
-Lösung auf dem SL-Micro-Host (als root):
+Lösung auf dem Host (als root):
 
 ```bash
 # virtproxyd + benötigte Treiber-Dienste aktivieren
@@ -101,12 +121,14 @@ virsh -c qemu:///system pool-list --all     # Pool "default" muss existieren und
 virsh -c qemu:///system net-list --all      # Netz "default" muss aktiv sein
 ```
 
-Fehlt die Unit `virtproxyd`, ist das Paket nicht installiert. SL Micro ist ein transaktionales System, deshalb so nachinstallieren und neu starten:
+Fehlt die Unit `virtproxyd`, ist das Paket nicht installiert. Nachinstallieren und neu starten:
 
 ```bash
 transactional-update pkg install libvirt-daemon-proxy
 reboot
 ```
+
+### Storage-Pool und Netz prüfen
 
 Fehlt der Storage-Pool `default`:
 
@@ -116,11 +138,23 @@ virsh pool-define-as default dir --target /var/lib/libvirt/images
 virsh pool-build default && virsh pool-start default && virsh pool-autostart default
 ```
 
-Läuft Terraform nicht auf dem SL-Micro-Host selbst, sondern auf deinem Arbeitsrechner, dann in `terraform.tfvars`:
+Das Netz `default` muss im Bridge-Modus ins LAN zeigen (siehe *Netzwerk* unten): `virsh net-dumpxml default`.
+
+### Terraform vom Arbeitsrechner aus
+
+Auf dem Arbeitsrechner brauchst du Terraform, Ansible und einen SSH-Zugang als root (oder als Benutzer in der Gruppe `libvirt`) zum Micro-Host. Dann in `terraform.tfvars`:
 
 ```hcl
 libvirt_uri = "qemu+ssh://root@<SL-MICRO-IP>/system"
 ```
+
+Wenn die SSH-Verbindung des Providers am Key oder an `known_hosts` scheitert, gib beides in der URI an:
+
+```hcl
+libvirt_uri = "qemu+ssh://root@<MICRO-IP>/system?keyfile=/home/<user>/.ssh/id_ed25519&sshauth=privkey"
+```
+
+Vorher einmal `ssh root@<MICRO-IP>` ausführen, damit der Host-Key in `~/.ssh/known_hosts` steht.
 
 Der lockd-Plugin unter `/usr/lib64/libvirt/lock-driver/` hat mit diesem Fehler nichts zu tun. Er regelt nur Sperren auf VM-Disks und braucht hier keine Änderung.
 
@@ -219,7 +253,7 @@ make down       # alles wieder löschen (VMs, Disks, ggf. NAT-Netz)
 
 ## Troubleshooting
 
-- **`dial unix /var/run/libvirt/libvirt-sock: no such file or directory`:** modulare libvirt-Dienste ohne `virtproxyd` (z. B. SL Micro). Siehe Abschnitt *KVM-Host mit SL Micro 6.x*.
+- **`dial unix /var/run/libvirt/libvirt-sock: no such file or directory`:** modulare libvirt-Dienste ohne `virtproxyd` (z. B. SL Micro 6.x). Siehe Abschnitt *KVM-Host mit SLE Micro / SL Micro*.
 - **`Permission denied` beim Start der VMs (Ubuntu/Debian-Host mit AppArmor):** in `/etc/libvirt/qemu.conf` `security_driver = "none"` setzen und `systemctl restart libvirtd`.
 - **VM bootet nicht / Kernel-Panic:** Leap 16 benötigt x86-64-v2. Die VMs nutzen `host-passthrough`, der Host-CPU muss das unterstützen. Alternativ `image_url` auf ein Leap-15.6-Cloud-Image setzen.
 - **Rancher-UI nicht erreichbar:** `kubectl -n cattle-system get ingress,pods` auf dem Rancher-Node prüfen. Falls dein RKE2 Traefik statt ingress-nginx nutzt und die Ingress ohne Klasse nicht annimmt, in `ansible/inventory/group_vars/all/defaults.yml` `rancher_ingress_class` setzen (z. B. `traefik` oder `nginx`) und `make ansible` ausführen.
