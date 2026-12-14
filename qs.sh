@@ -185,6 +185,40 @@ url_check() {
   done
 }
 
+# Verwaiste Pod-IPs (host-local IPAM von Canal) auf einem Node freigeben und hängende Pods neu starten
+cni_cleanup() {
+  local user target kubehost node used
+  user=$(out ssh_user)
+  target=${1:-$(out rancher_ip)}
+  if [ "$target" = "$(out rancher_ip)" ]; then kubehost=$target; else kubehost=$(out first_controlplane_ip); fi
+  node=$(ssh "${SSH_OPTS[@]}" "${user}@${target}" hostname)
+  echo "Node ${node} (${target}), Cluster-API über ${kubehost}"
+  # IPs aller Pods auf diesem Node, die Kubernetes kennt
+  used=$(ssh "${SSH_OPTS[@]}" "${user}@${kubehost}" \
+    "sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get pods -A --field-selector spec.nodeName=${node} -o jsonpath='{range .items[*]}{.status.podIP}{\"\\n\"}{end}'" | sort -u | tr '\n' ' ')
+  ssh "${SSH_OPTS[@]}" "${user}@${target}" "sudo bash -s -- '${used}'" << 'EOF'
+USED=" $1 "
+DIR=/var/lib/cni/networks/k8s-pod-network
+[ -d "$DIR" ] || { echo "kein $DIR auf $(hostname)"; exit 0; }
+before=$(ls "$DIR" | grep -c '^[0-9]')
+freed=0
+for f in "$DIR"/[0-9]*; do
+  [ -e "$f" ] || continue
+  ip=$(basename "$f")
+  case "$USED" in *" $ip "*) ;; *) rm -f "$f"; freed=$((freed + 1)) ;; esac
+done
+echo "Pod-IPs belegt vorher: ${before}, freigegeben: ${freed}, jetzt: $(ls "$DIR" | grep -c '^[0-9]')"
+EOF
+  echo "Hängende Pods (ContainerCreating) auf ${node} neu starten:"
+  ssh "${SSH_OPTS[@]}" "${user}@${kubehost}" "sudo bash -s -- ${node}" << 'EOF'
+K="/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml"
+$K get pods -A --field-selector spec.nodeName=$1 --no-headers \
+  | awk '$4=="ContainerCreating" {print $1, $2}' \
+  | while read -r ns pod; do $K -n "$ns" delete pod "$pod" --wait=false; done
+echo "fertig"
+EOF
+}
+
 usage() {
   cat << 'EOF'
 Verwendung: ./qs.sh <befehl>
@@ -196,6 +230,7 @@ Verwendung: ./qs.sh <befehl>
   url          Rancher-URL alle 10s prüfen, bis sie online ist
   url --watch  Rancher-URL dauerhaft beobachten (INTERVAL=5 für 5s)
   kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten
+  cni-cleanup [IP]  "no IP addresses available": verwaiste Pod-IPs freigeben (Standard: Rancher-Node)
   kubeconfig   Kubeconfigs von cp-1 und Rancher-Node ins Repo-Verzeichnis holen
   output       Terraform-Outputs (Rancher-URL, IPs)
   plan         terraform plan
@@ -222,6 +257,7 @@ case "${1:-help}" in
   diag) shift; diag "$@" ;;
   url) shift; url_check "$@" ;;
   kubectl-access) kubectl_access ;;
+  cni-cleanup) shift; cni_cleanup "$@" ;;
   tf) shift; tf "$@" ;;
   *) usage ;;
 esac
