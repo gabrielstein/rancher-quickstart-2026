@@ -12,7 +12,7 @@ locals {
   node_count = 1 + var.controlplane_count + var.worker_count
 
   rancher = {
-    format("%s-rancher", var.prefix) => { role = "rancher", ip = cidrhost(var.network_cidr, var.ip_range_start) }
+    (format("%s-rancher", var.prefix)) = { role = "rancher", ip = cidrhost(var.network_cidr, var.ip_range_start) }
   }
   controlplanes = {
     for i in range(var.controlplane_count) :
@@ -108,8 +108,8 @@ resource "libvirt_cloudinit_disk" "init" {
   })
 
   network_config = templatefile("${path.module}/templates/network_config.yaml.tpl", {
-    mac     = local.macs[each.key]
-    ip      = each.value.ip
+    mac         = local.macs[each.key]
+    ip          = each.value.ip
     prefix      = local.net_prefix_len
     gateway     = local.gateway
     dns_servers = local.dns_servers
