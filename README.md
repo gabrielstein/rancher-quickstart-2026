@@ -56,7 +56,7 @@ Die IPs .66–.70 bleiben als Reserve frei. Der 3+2-Cluster wird automatisch in 
 **KVM-Host** (getestet als Ziel: SL Micro 6.2):
 
 - libvirt/KVM läuft und der Socket `/var/run/libvirt/libvirt-sock` existiert. Auf SL Micro muss dafür `virtproxyd` laufen, siehe unten.
-- Storage-Pool `default` und libvirt-Netz `default` (Bridge-Modus ins LAN 192.168.2.0/24)
+- Storage-Pool `images` und libvirt-Netz `default` (Bridge-Modus ins LAN 192.168.2.0/24)
 - **`podman`** (auf SL Micro vorhanden) **oder** `terraform`/`tofu` im PATH
 - Ein SSH-Key für root: `ssh-keygen -t ed25519`. Er landet in den VMs, damit du dich einloggen kannst.
 - Ressourcen: **48 GB RAM** und ca. **120 GB** im Storage-Pool (Thin-Provisioning)
@@ -187,17 +187,17 @@ Der lockd-Plugin unter `/usr/lib64/libvirt/lock-driver/` regelt nur Sperren auf 
 ### Storage-Pool und Netz prüfen
 
 ```bash
-virsh pool-list --all        # "default" muss aktiv sein
+virsh pool-list --all        # "images" muss aktiv sein
 virsh net-list --all         # "default" muss aktiv sein
 virsh net-dumpxml default    # erwartet <forward mode='bridge'/>
 ```
 
-Pool `default` fehlt:
+Pool `images` fehlt:
 
 ```bash
 mkdir -p /var/lib/libvirt/images
-virsh pool-define-as default dir --target /var/lib/libvirt/images
-virsh pool-build default && virsh pool-start default && virsh pool-autostart default
+virsh pool-define-as images dir --target /var/lib/libvirt/images
+virsh pool-build images && virsh pool-start images && virsh pool-autostart images
 ```
 
 ### Podman und SELinux
@@ -232,7 +232,7 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 | Variable | Standard | Beschreibung |
 |---|---|---|
 | `libvirt_uri` | `qemu:///system` | KVM-Host |
-| `storage_pool` | `default` | libvirt-Pool für Disks |
+| `storage_pool` | `images` | libvirt-Pool für Disks |
 | `image_url` | openSUSE Leap 16.0 Minimal-VM Cloud | qcow2 mit cloud-init |
 | `controlplane_count` / `worker_count` | `3` / `2` | Downstream-Topologie |
 | `vm_memory_mb` / `vm_disk_gb` / `vm_vcpu` | `8192` / `20` / `2` | Größe jeder VM |

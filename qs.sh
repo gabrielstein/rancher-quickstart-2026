@@ -11,6 +11,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
 TF_DIR="${REPO_DIR}/terraform"
 TF_IMAGE="${TF_IMAGE:-docker.io/hashicorp/terraform:latest}"
+STORAGE_POOL="${STORAGE_POOL:-images}"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
 if [ -n "${SSH_KEY:-}" ]; then SSH_OPTS+=(-i "${SSH_KEY}"); fi
 
@@ -48,8 +49,8 @@ check() {
     ok=1
   fi
   if command -v virsh > /dev/null 2>&1; then
-    virsh -c qemu:///system pool-info default > /dev/null 2>&1 \
-      && echo "OK   Storage-Pool 'default'" || { echo "FEHLT Storage-Pool 'default'"; ok=1; }
+    virsh -c qemu:///system pool-info "${STORAGE_POOL}" > /dev/null 2>&1 \
+      && echo "OK   Storage-Pool '${STORAGE_POOL}'" || { echo "FEHLT Storage-Pool '${STORAGE_POOL}'"; ok=1; }
     virsh -c qemu:///system net-info default > /dev/null 2>&1 \
       && echo "OK   libvirt-Netz 'default'" || { echo "FEHLT libvirt-Netz 'default'"; ok=1; }
   fi
@@ -111,6 +112,7 @@ Umgebungsvariablen:
   TF_IMAGE  Terraform-Container-Image (Podman), Standard docker.io/hashicorp/terraform:latest
   TF_BIN    eigenes Terraform/OpenTofu-Binary erzwingen
   SSH_KEY   privater SSH-Key für status/kubeconfig
+  STORAGE_POOL  Storage-Pool für ./qs.sh check (Standard: images)
 EOF
 }
 

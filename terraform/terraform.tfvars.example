@@ -26,7 +26,7 @@ rancher_admin_password = "BitteSofortAendern2026!"
 #############################################
 
 # libvirt_uri  = "qemu+ssh://root@kvm-host/system"
-# storage_pool = "default"
+storage_pool = "images"    # libvirt Storage-Pool
 
 # Netzwerk: VMs direkt im LAN 192.168.2.0/24 mit festen IPs .60-.70
 #   .60 Rancher | .61-.63 Control Plane | .64-.65 Worker | .66-.70 Reserve

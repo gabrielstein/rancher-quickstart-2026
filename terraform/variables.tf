@@ -11,7 +11,7 @@ variable "libvirt_uri" {
 variable "storage_pool" {
   description = "Vorhandener libvirt Storage-Pool für die VM-Disks."
   type        = string
-  default     = "default"
+  default     = "images"
 }
 
 variable "prefix" {
