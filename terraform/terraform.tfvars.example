@@ -1,0 +1,48 @@
+# Kopieren nach terraform.tfvars und anpassen:
+#   cp terraform.tfvars.example terraform.tfvars
+# terraform.tfvars ist in .gitignore und wird NICHT eingecheckt.
+
+#############################################
+# Rancher Prime
+#############################################
+
+rancher_edition = "prime" # oder "community"
+
+# Rancher Prime Registrierungscode (Key) aus dem SUSE Customer Center (scc.suse.com)
+rancher_prime_registration_code = "XXXXXXXXXXXXXXXX"
+
+# Nur nötig, wenn das Prime Helm-Repo bzw. die Prime Artifacts bei dir Login verlangen
+# (URLs stehen in der Prime-only-Dokumentation im SCC)
+# rancher_prime_chart_repo    = "https://charts.rancher.com/server-charts/prime"
+# rancher_prime_repo_username = "scc-benutzer"
+# rancher_prime_repo_password = "scc-passwort"
+# prime_artifacts_url         = "https://<PRIME-ARTIFACTS-URL>"
+
+# Passwort für den Rancher-Benutzer "admin" (mind. 12 Zeichen)
+rancher_admin_password = "BitteSofortAendern2026!"
+
+#############################################
+# KVM
+#############################################
+
+# libvirt_uri  = "qemu+ssh://root@kvm-host/system"
+# storage_pool = "default"
+# network_cidr = "192.168.150.0/24"
+
+# VM-Größen (Vorgabe: 8 GB RAM, 20 GB Disk)
+# vm_memory_mb = 8192
+# vm_disk_gb   = 20
+# vm_vcpu      = 2
+
+# ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
+# ssh_private_key_path = "~/.ssh/id_ed25519"
+
+#############################################
+# Versionen (leer = neueste / Channel)
+#############################################
+
+# rke2_channel         = "stable"
+# rke2_version         = "v1.33.6+rke2r1"
+# rancher_version      = "2.13.1"
+# cert_manager_version = "v1.19.1"
+# rancher_hostname     = "rancher.example.com"

@@ -1,0 +1,19 @@
+# Verwaltet von Ansible (rancher-quickstart-2026)
+hostname: {{ rancher_hostname | to_json }}
+bootstrapPassword: {{ rancher_admin_password | to_json }}
+replicas: 1
+ingress:
+  tls:
+    source: rancher
+{% if rancher_ingress_class | length > 0 %}
+  ingressClassName: {{ rancher_ingress_class | to_json }}
+{% endif %}
+{% if rancher_edition == 'prime' %}
+systemDefaultRegistry: {{ prime_registry | to_json }}
+{% if rancher_prime_registration_code | length > 0 %}
+# Rancher Prime Registrierung beim SUSE Customer Center
+registration:
+  enabled: true
+  regCode: {{ rancher_prime_registration_code | to_json }}
+{% endif %}
+{% endif %}

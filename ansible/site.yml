@@ -1,0 +1,60 @@
+---
+- name: Auf VMs und cloud-init warten
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: SSH erreichbar
+      ansible.builtin.wait_for_connection:
+        timeout: 900
+
+    - name: cloud-init fertig
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    - name: Facts sammeln
+      ansible.builtin.setup:
+
+- name: Basis-Konfiguration openSUSE
+  hosts: all
+  become: true
+  roles:
+    - common
+
+- name: Downstream-Cluster - 3 Control-Plane-Nodes (RKE2 server)
+  hosts: controlplane
+  become: true
+  roles:
+    - role: rke2_server
+      vars:
+        rke2_server_group: controlplane
+        rke2_token: "{{ downstream_rke2_token }}"
+        rke2_cp_taint: "{{ downstream_cp_taint }}"
+
+- name: Downstream-Cluster - Worker (RKE2 agent)
+  hosts: workers
+  become: true
+  roles:
+    - role: rke2_agent
+      vars:
+        rke2_token: "{{ downstream_rke2_token }}"
+        rke2_server_url: "https://{{ hostvars[groups['controlplane'][0]].node_ip }}:9345"
+        rke2_api_host: "{{ groups['controlplane'][0] }}"
+
+- name: Rancher-Management-Node (Single-Node RKE2 + Rancher)
+  hosts: rancher
+  become: true
+  roles:
+    - role: rke2_server
+      vars:
+        rke2_server_group: rancher
+        rke2_token: "{{ rancher_rke2_token }}"
+        rke2_cp_taint: false
+    - role: rancher
+
+- name: Downstream-Cluster in Rancher importieren
+  hosts: rancher
+  become: true
+  gather_facts: false
+  roles:
+    - rancher_import

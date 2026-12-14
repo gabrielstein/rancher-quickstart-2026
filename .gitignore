@@ -1,0 +1,17 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Generiert von Terraform für Ansible (enthält Secrets)
+ansible/inventory/hosts.yml
+ansible/inventory/group_vars/all/terraform.yml
+
+# Kubeconfigs
+kubeconfig-*.yaml
+
+# Ansible
+*.retry
