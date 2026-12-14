@@ -139,7 +139,7 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh status` | Bootstrap-Fortschritt aller VMs (letzte Logzeile oder FERTIG) |
 | `./qs.sh kubeconfig` | holt `kubeconfig-downstream.yaml` und `kubeconfig-rancher.yaml` ins Repo-Verzeichnis |
 | `./qs.sh output` | Rancher-URL, IPs |
-| `./qs.sh down` | alles löschen (`terraform destroy`) |
+| `./qs.sh down` | alles löschen (`terraform destroy`), siehe *Umgebung zurücksetzen* |
 | `./qs.sh tf <args>` | beliebiger Terraform-Befehl |
 
 `qs.sh` sucht der Reihe nach `terraform`, `tofu` und `podman`. Mit `TF_BIN=/pfad/terraform` erzwingst du ein bestimmtes Binary, mit `TF_IMAGE=docker.io/hashicorp/terraform:1.13` ein bestimmtes Container-Image.
@@ -154,6 +154,100 @@ ssh rancher@192.168.2.60 sudo kubectl -n cattle-system get pods  # Rancher
 ```
 
 Auf jeder VM: Log unter `sudo tail -f /var/log/rqs-bootstrap.log`, Status mit `systemctl status rqs-bootstrap`.
+
+## Umgebung zurücksetzen (Reset)
+
+Damit löschst du alle Quickstart-VMs und startest mit der aktuellen Version im Repo neu. Alle Befehle laufen als root im Repo-Verzeichnis auf dem KVM-Host.
+
+> **Achtung:** Dabei werden alle VMs mit dem Präfix `rqs-`, ihre Disks und damit auch alle Daten in Rancher und im Downstream-Cluster endgültig gelöscht. Andere VMs auf dem Host bleiben unberührt.
+
+### 1. Prüfen, was Terraform kennt
+
+```bash
+terraform -chdir=terraform state list
+```
+
+Hier stehen z. B. `libvirt_domain.vm["rqs-rancher"]` und `libvirt_volume.disk[...]`. Ist die Liste leer, weiter mit Schritt 3.
+
+### 2. Alles mit Terraform löschen
+
+Mach das **vor** einem `git pull`, solange Code und State zusammenpassen:
+
+```bash
+./qs.sh down        # oder: terraform -chdir=terraform destroy
+```
+
+Prüf die Liste (VMs, Disks, cloud-init-ISOs, Basis-Image) und bestätige mit `yes`.
+
+### 3. Kontrollieren, dass nichts übrig ist
+
+```bash
+virsh list --all | grep rqs-
+virsh vol-list images | grep rqs-
+```
+
+Beide Befehle dürfen nichts mehr ausgeben. Steht noch etwas da, folgt Schritt 4, sonst weiter mit Schritt 5.
+
+### 4. Nur falls nötig: Reste direkt in libvirt löschen
+
+Das brauchst du, wenn `destroy` fehlschlägt oder der State schon gelöscht ist:
+
+```bash
+for vm in $(virsh list --all --name | grep '^rqs-'); do
+  virsh destroy "$vm" 2>/dev/null; virsh undefine "$vm"
+done
+for vol in $(virsh vol-list images | awk '/rqs-/{print $1}'); do
+  virsh vol-delete --pool images "$vol"
+done
+```
+
+Bei einem anderen Storage-Pool ersetzt du `images` durch dessen Namen. Hast du früher `network_mode = "nat"` genutzt, entfernst du auch das NAT-Netz:
+
+```bash
+virsh net-destroy rqs-net; virsh net-undefine rqs-net
+```
+
+### 5. Terraform-Zustand und lokale Dateien zurücksetzen
+
+```bash
+cp terraform/terraform.tfvars /root/terraform.tfvars.backup     # Einstellungen sichern
+rm -rf terraform/.terraform terraform/.terraform.lock.hcl
+rm -f  terraform/terraform.tfstate terraform/terraform.tfstate.backup
+rm -rf ansible kubeconfig-*.yaml                                # Reste älterer Versionen
+```
+
+### 6. Neueste Version holen
+
+Mit `git`:
+
+```bash
+git reset --hard    # verwirft lokale Änderungen an eingecheckten Dateien
+git pull
+```
+
+Ohne `git` (Download per `curl`) lädst du das Archiv neu und kopierst deine Einstellungen zurück:
+
+```bash
+cd /root && rm -rf rancher-quickstart-2026-main
+curl -L https://github.com/gabrielstein/rancher-quickstart-2026/archive/refs/heads/main.tar.gz | tar xz
+cp /root/terraform.tfvars.backup rancher-quickstart-2026-main/terraform/terraform.tfvars
+cd rancher-quickstart-2026-main
+```
+
+### 7. `terraform.tfvars` prüfen
+
+`terraform.tfvars` wird von Git ignoriert und bleibt erhalten. Vergleich sie mit `terraform/terraform.tfvars.example`:
+
+- Variablen, die es nicht mehr gibt (z. B. `ssh_private_key_path`, `run_ansible`), löschst du. Sonst meldet Terraform „undeclared variable“.
+- `storage_pool` muss zu deinem Pool passen (Standard `images`).
+
+### 8. Neu starten
+
+```bash
+./qs.sh check
+./qs.sh up
+./qs.sh status
+```
 
 ## KVM-Host mit SL Micro 6.x / SLE Micro 5.x
 
@@ -252,6 +346,7 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 - **Helm-Fehler „chart requires kubeVersion …“:** `rke2_version` auf eine Version aus der [Rancher Support Matrix](https://www.suse.com/suse-rancher/support-matrix/) setzen.
 - **`Permission denied` beim VM-Start (Host mit AppArmor):** in `/etc/libvirt/qemu.conf` `security_driver = "none"` setzen und libvirt neu starten.
 - **Eigener `rancher_hostname`:** Er muss für die VMs per DNS auflösbar sein, weil die Rancher-Agents im Downstream-Cluster ihn benutzen. Mit sslip.io (Standard) klappt das automatisch.
+- **`apply` bricht ab, weil Volumes oder VMs `rqs-…` schon existieren:** Es gibt Reste ohne passenden State. Siehe *Umgebung zurücksetzen*, Schritt 4.
 - **SELinux:** openSUSE Leap 16 nutzt SELinux, die VMs werden für den Quickstart auf `permissive` gesetzt.
 
 ## Hinweise
