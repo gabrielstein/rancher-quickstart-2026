@@ -53,6 +53,11 @@ check() {
       && echo "OK   Storage-Pool '${STORAGE_POOL}'" || { echo "FEHLT Storage-Pool '${STORAGE_POOL}'"; ok=1; }
     virsh -c qemu:///system net-info default > /dev/null 2>&1 \
       && echo "OK   libvirt-Netz 'default'" || { echo "FEHLT libvirt-Netz 'default'"; ok=1; }
+    if virsh -c qemu:///system net-dumpxml default 2> /dev/null | grep -q "<interface dev="; then
+      echo "HINWEIS libvirt-Netz 'default' nutzt macvtap (<interface dev=...>): Der KVM-Host selbst"
+      echo "        kann die VMs dann NICHT erreichen (SSH, Port 443). Von einem anderen LAN-Rechner"
+      echo "        testen oder eine Linux-Bridge (br0) verwenden, siehe README."
+    fi
   fi
   if [ -f "${HOME}/.ssh/id_ed25519.pub" ]; then
     echo "OK   SSH-Key ~/.ssh/id_ed25519.pub"
@@ -95,6 +100,87 @@ kubeconfig() {
   fetch "$rancher" "${REPO_DIR}/kubeconfig-rancher.yaml"
 }
 
+# kubectl für den SSH-Benutzer auf laufenden VMs nachrüsten (Rancher-Node + Control Plane)
+kubectl_access() {
+  local user ip
+  user=$(out ssh_user)
+  for ip in $(out node_ips); do
+    printf '%-16s ' "$ip"
+    ssh "${SSH_OPTS[@]}" "${user}@${ip}" "sudo bash -s -- ${user}" << 'EOF' || echo "nicht per SSH erreichbar"
+U=$1
+KC=/etc/rancher/rke2/rke2.yaml
+if [ ! -f "$KC" ]; then echo "$(hostname): Worker/kein Server-Node, übersprungen"; exit 0; fi
+ln -sf /var/lib/rancher/rke2/bin/kubectl /usr/local/bin/kubectl
+echo 'export PATH=$PATH:/var/lib/rancher/rke2/bin' > /etc/profile.d/rke2.sh
+mkdir -p /root/.kube && ln -sf "$KC" /root/.kube/config
+H=$(getent passwd "$U" | cut -d: -f6)
+G=$(id -gn "$U")
+install -d -m 700 -o "$U" -g "$G" "$H/.kube"
+install -m 600 -o "$U" -g "$G" "$KC" "$H/.kube/config"
+echo "$(hostname): kubectl für $U eingerichtet"
+EOF
+  done
+}
+
+# Diagnose aller VMs (oder einer IP): Bootstrap, Dienste, Ports, Log, Pods, Ingress, Helm
+diag() {
+  local user ip ips
+  user=$(out ssh_user)
+  ips=${1:-$(out node_ips)}
+  for ip in $ips; do
+    echo "==================== ${ip} ===================="
+    ssh "${SSH_OPTS[@]}" "${user}@${ip}" 'sudo bash -s' << 'EOF' || echo "nicht per SSH erreichbar"
+K=/var/lib/rancher/rke2/bin/kubectl
+KC=/etc/rancher/rke2/rke2.yaml
+if [ -f /var/lib/rqs-bootstrap.done ]; then b=FERTIG; else b="NICHT fertig (rqs-bootstrap: $(systemctl is-active rqs-bootstrap 2>/dev/null))"; fi
+echo "-- $(hostname): Bootstrap $b"
+echo "-- Dienste: rke2-server=$(systemctl is-active rke2-server 2>/dev/null) rke2-agent=$(systemctl is-active rke2-agent 2>/dev/null)"
+echo "-- Lauschende Ports (80/443/6443/9345):"
+ss -tlnH 2>/dev/null | awk '{print $4}' | grep -E ':(80|443|6443|9345)$' | sort -u | sed 's/^/   /' || true
+echo "-- Letzte Zeilen /var/log/rqs-bootstrap.log:"
+tail -n 15 /var/log/rqs-bootstrap.log 2>/dev/null | sed 's/^/   /'
+if [ -f "$KC" ] && [ -x "$K" ]; then
+  echo "-- Nodes:"
+  "$K" --kubeconfig "$KC" get nodes -o wide 2>&1 | sed 's/^/   /'
+  echo "-- Pods, die nicht Running/Completed sind:"
+  "$K" --kubeconfig "$KC" get pods -A --no-headers 2>&1 | grep -vE ' (Running|Completed) ' | sed 's/^/   /' || echo "   (keine)"
+  echo "-- Ingress-Controller:"
+  "$K" --kubeconfig "$KC" -n kube-system get ds 2>/dev/null | grep -Ei 'ingress|traefik' | sed 's/^/   /' || echo "   (keiner gefunden)"
+  if "$K" --kubeconfig "$KC" get ns cattle-system > /dev/null 2>&1; then
+    echo "-- Rancher (cattle-system):"
+    "$K" --kubeconfig "$KC" -n cattle-system get pods,ingress 2>&1 | sed 's/^/   /'
+  fi
+  if [ -x /usr/local/bin/helm ]; then
+    echo "-- Helm-Releases:"
+    KUBECONFIG="$KC" /usr/local/bin/helm list -A 2>&1 | sed 's/^/   /'
+  fi
+fi
+EOF
+  done
+}
+
+# Rancher-URL prüfen: wiederholt, bis online (oder mit --watch dauerhaft beobachten)
+url_check() {
+  local host ip watch=0 ts port body code
+  if [ "${1:-}" = "--watch" ]; then watch=1; fi
+  host=$(out rancher_url | sed 's#^https://##')
+  ip=$(out rancher_ip)
+  echo "Prüfe https://${host} (-> ${ip}) alle ${INTERVAL:-10}s, Abbruch mit Strg+C"
+  while true; do
+    ts=$(date '+%H:%M:%S')
+    if timeout 3 bash -c "exec 3<>/dev/tcp/${ip}/443" 2> /dev/null; then port=offen; else port=zu; fi
+    body=$(curl -sk --max-time 5 --resolve "${host}:443:${ip}" "https://${host}/ping" 2> /dev/null || true)
+    code=$(curl -sk -o /dev/null --max-time 5 -w '%{http_code}' --resolve "${host}:443:${ip}" "https://${host}/" 2> /dev/null || true)
+    if [ "$body" = "pong" ]; then
+      echo "${ts}  ONLINE   Port 443 ${port} | /ping = pong | HTTP ${code}"
+      if [ "$watch" = 0 ]; then echo "Rancher ist erreichbar: https://${host}"; return 0; fi
+    else
+      echo "${ts}  OFFLINE  Port 443 ${port} | /ping = ${body:-keine Antwort} | HTTP ${code:-000}"
+    fi
+    sleep "${INTERVAL:-10}"
+  done
+}
+
 usage() {
   cat << 'EOF'
 Verwendung: ./qs.sh <befehl>
@@ -102,6 +188,10 @@ Verwendung: ./qs.sh <befehl>
   check        KVM-Host prüfen (libvirt-Socket, Pool, Netz, SSH-Key, tfvars)
   up           VMs anlegen (terraform init + apply); danach richten sich die VMs selbst ein
   status       Fortschritt des Bootstraps auf allen VMs anzeigen
+  diag [IP]    Diagnose: Bootstrap, Dienste, Ports, Log, Pods, Ingress, Helm (alle VMs oder eine IP)
+  url          Rancher-URL alle 10s prüfen, bis sie online ist
+  url --watch  Rancher-URL dauerhaft beobachten (INTERVAL=5 für 5s)
+  kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten
   kubeconfig   Kubeconfigs von cp-1 und Rancher-Node ins Repo-Verzeichnis holen
   output       Terraform-Outputs (Rancher-URL, IPs)
   plan         terraform plan
@@ -125,6 +215,9 @@ case "${1:-help}" in
   output) tf output ;;
   status) status ;;
   kubeconfig) kubeconfig ;;
+  diag) shift; diag "$@" ;;
+  url) shift; url_check "$@" ;;
+  kubectl-access) kubectl_access ;;
   tf) shift; tf "$@" ;;
   *) usage ;;
 esac

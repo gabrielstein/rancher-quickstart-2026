@@ -137,6 +137,10 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh check` | KVM-Host prüfen: libvirt-Socket, Pool, Netz, SSH-Key, tfvars |
 | `./qs.sh up` | VMs anlegen (`terraform init` + `apply`) |
 | `./qs.sh status` | Bootstrap-Fortschritt aller VMs (letzte Logzeile oder FERTIG) |
+| `./qs.sh diag [IP]` | Diagnose aller VMs oder einer IP: Bootstrap, Dienste, Ports 80/443/6443/9345, Log, Pods, Ingress, Helm |
+| `./qs.sh url` | prüft die Rancher-URL alle 10 s, bis sie online ist |
+| `./qs.sh url --watch` | beobachtet die Rancher-URL dauerhaft (`INTERVAL=5 ./qs.sh url --watch`) |
+| `./qs.sh kubectl-access` | richtet kubectl für den Benutzer `rancher` auf bereits laufenden VMs ein |
 | `./qs.sh kubeconfig` | holt `kubeconfig-downstream.yaml` und `kubeconfig-rancher.yaml` ins Repo-Verzeichnis |
 | `./qs.sh output` | Rancher-URL, IPs |
 | `./qs.sh down` | alles löschen (`terraform destroy`), siehe *Umgebung zurücksetzen* |
@@ -144,18 +148,92 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 
 `qs.sh` sucht der Reihe nach `terraform`, `tofu` und `podman`. Mit `TF_BIN=/pfad/terraform` erzwingst du ein bestimmtes Binary, mit `TF_IMAGE=docker.io/hashicorp/terraform:1.13` ein bestimmtes Container-Image.
 
-## Zugriff auf die Cluster
+## Zugriff auf die Cluster (kubectl als Benutzer `rancher`)
+
+Auf dem **Rancher-Node** (.60) und den **Control-Plane-Nodes** (.61–.63) ist `kubectl` für den Benutzer `rancher` eingerichtet (`~/.kube/config`), ebenso für root. Den Benutzer bestimmt `ssh_user`.
 
 ```bash
-./qs.sh kubeconfig
-# kubectl ist auf SL Micro meist nicht installiert, daher direkt auf den Nodes:
-ssh rancher@192.168.2.61 sudo kubectl get nodes -o wide          # Downstream
-ssh rancher@192.168.2.60 sudo kubectl -n cattle-system get pods  # Rancher
+ssh rancher@192.168.2.61
+kubectl get nodes -o wide                # Downstream-Cluster (3 CP + 2 Worker)
+
+ssh rancher@192.168.2.60
+kubectl -n cattle-system get pods,ingress   # Rancher (local-Cluster)
+helm list -A
 ```
 
-Auf jeder VM: Log unter `sudo tail -f /var/log/rqs-bootstrap.log`, Status mit `systemctl status rqs-bootstrap`.
+Auf den **Workern** gibt es kein Admin-Kubeconfig. Für Diagnosen dort nutzt du einen Control-Plane-Node.
+
+Wurden deine VMs mit einer älteren Version gebaut, richtest du kubectl ohne Neuaufbau nach:
+
+```bash
+./qs.sh kubectl-access
+```
+
+Kubeconfigs auf den KVM-Host holen: `./qs.sh kubeconfig`. Das legt `kubeconfig-downstream.yaml` und `kubeconfig-rancher.yaml` an.
+
+## Diagnose und URL-Test
+
+### Ist Rancher online?
+
+```bash
+./qs.sh url               # prüft alle 10 s und endet, sobald Rancher antwortet
+./qs.sh url --watch       # beobachtet dauerhaft (Strg+C zum Beenden)
+INTERVAL=5 ./qs.sh url --watch
+```
+
+Beispielausgabe:
+
+```
+16:58:10  OFFLINE  Port 443 zu | /ping = keine Antwort | HTTP 000
+16:58:20  OFFLINE  Port 443 offen | /ping = keine Antwort | HTTP 404
+16:58:30  ONLINE   Port 443 offen | /ping = pong | HTTP 200
+```
+
+- **Port 443 zu:** RKE2 bzw. der Ingress-Controller auf dem Rancher-Node läuft noch nicht. Der Bootstrap ist noch nicht so weit oder hängt (siehe `diag`).
+- **Port offen, HTTP 404:** Der Ingress-Controller läuft, aber Rancher ist noch nicht installiert oder noch nicht bereit.
+- **ONLINE:** Die UI ist erreichbar.
+
+Ohne `qs.sh` geht es von jedem Rechner im LAN auch mit `watch` und `curl`:
+
+```bash
+watch -n 5 "curl -sk -o /dev/null -w '%{http_code}\n' https://rancher.192.168.2.60.sslip.io/ping"
+```
+
+`--resolve` macht den Test unabhängig vom DNS:
+
+```bash
+curl -sk --resolve rancher.192.168.2.60.sslip.io:443:192.168.2.60 https://rancher.192.168.2.60.sslip.io/ping   # erwartet: pong
+```
+
+### Was läuft auf den VMs?
+
+```bash
+./qs.sh diag                 # alle VMs
+./qs.sh diag 192.168.2.60    # nur der Rancher-Node
+```
+
+Pro VM zeigt `diag`:
+
+- ob der Bootstrap fertig ist
+- den Zustand von `rke2-server` und `rke2-agent`
+- die lauschenden Ports 80, 443, 6443 und 9345
+- die letzten 15 Logzeilen
+- Nodes, Pods, die nicht laufen, den Ingress-Controller, die Rancher-Pods und den Ingress sowie die Helm-Releases
+
+### Wichtig: macvtap und der KVM-Host
+
+Nutzt dein libvirt-Netz `default` **macvtap**, kann der KVM-Host selbst die VMs **nicht** erreichen. Das ist eine Eigenschaft von macvtap, kein Fehler im Quickstart. Erkennbar ist es an `<forward mode='bridge'>` zusammen mit `<interface dev='...'/>` in `virsh net-dumpxml default`. `./qs.sh check` weist darauf hin.
+
+Dann gilt:
+
+- `ssh`, `./qs.sh status/diag/url` und der Browser funktionieren **vom KVM-Host aus nicht**, von jedem anderen Rechner im LAN schon.
+- Abhilfe: `qs.sh` von einem anderen LAN-Rechner aus nutzen (das Repo dort klonen und `terraform.tfstate` mitkopieren), oder auf dem Host eine Linux-Bridge `br0` einrichten und in `terraform.tfvars` `libvirt_network_name = ""` mit `bridge_name = "br0"` setzen.
+
+Mit einer Linux-Bridge (`<bridge name='br0'/>` im Netz `default`) erreicht auch der Host die VMs.
 
 ## Umgebung zurücksetzen (Reset)
+
+> **Hinweis zu Updates:** Ändert sich nach einem `git pull` etwas an `bootstrap.sh` oder an cloud-init, will `./qs.sh up` die VMs **neu bauen**. Kleinere Nachrüstungen auf laufenden VMs gehen ohne Neuaufbau, z. B. `./qs.sh kubectl-access`. Prüf vorher mit `./qs.sh plan`, was passieren würde.
 
 Damit löschst du alle Quickstart-VMs und startest mit der aktuellen Version im Repo neu. Alle Befehle laufen als root im Repo-Verzeichnis auf dem KVM-Host.
 

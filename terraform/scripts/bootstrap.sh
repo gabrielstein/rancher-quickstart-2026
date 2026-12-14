@@ -145,12 +145,23 @@ node_ready() {
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = "True" ]
 }
 
+# kubectl für root und den SSH-Benutzer (z.B. "rancher") einrichten
 setup_kubectl_env() {
+  local home group
   ln -sf "$KUBECTL" /usr/local/bin/kubectl
-  cat > /etc/profile.d/rke2.sh <<'EOF'
-export KUBECONFIG=/etc/rancher/rke2/rke2.yaml
-export PATH=$PATH:/var/lib/rancher/rke2/bin
-EOF
+  # Kein globales KUBECONFIG: jeder Benutzer nutzt ~/.kube/config
+  echo 'export PATH=$PATH:/var/lib/rancher/rke2/bin' > /etc/profile.d/rke2.sh
+
+  mkdir -p /root/.kube
+  ln -sf /etc/rancher/rke2/rke2.yaml /root/.kube/config
+
+  if [ -n "${SSH_USER:-}" ] && id "${SSH_USER}" > /dev/null 2>&1; then
+    home=$(getent passwd "${SSH_USER}" | cut -d: -f6)
+    group=$(id -gn "${SSH_USER}")
+    install -d -m 700 -o "${SSH_USER}" -g "$group" "$home/.kube"
+    install -m 600 -o "${SSH_USER}" -g "$group" /etc/rancher/rke2/rke2.yaml "$home/.kube/config"
+    log "kubectl für Benutzer ${SSH_USER} eingerichtet"
+  fi
 }
 
 ############################################

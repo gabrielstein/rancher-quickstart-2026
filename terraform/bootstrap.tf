@@ -25,6 +25,7 @@ locals {
   node_env = {
     for name, n in local.nodes : name => {
       NODE_NAME           = name
+      SSH_USER            = var.ssh_user
       NODE_IP             = n.ip
       ROLE                = n.role == "worker" ? "agent" : "server"
       IS_RANCHER          = n.role == "rancher" ? "1" : "0"
