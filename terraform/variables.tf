@@ -140,9 +140,10 @@ variable "ssh_public_key_path" {
 ############################################
 
 variable "rke2_channel" {
-  description = "RKE2 Release-Channel (stable, latest, v1.xx). Wird ignoriert, wenn rke2_version gesetzt ist."
+  description = "RKE2 Release-Channel (z.B. v1.36, stable, latest). Muss zur Rancher-Version passen (Support Matrix). Wird ignoriert, wenn rke2_version gesetzt ist."
   type        = string
-  default     = "stable"
+  # Fest auf eine Minor-Version: "stable" kann neuer sein als die von Rancher unterstützte Kubernetes-Version
+  default = "v1.36"
 }
 
 variable "rke2_version" {

@@ -223,9 +223,14 @@ install_rancher() {
 
   local r_args=()
   if [ -n "${RANCHER_VERSION}" ]; then r_args=(--version "${RANCHER_VERSION}"); fi
-  retry 3 30 helm upgrade --install rancher "${repo}/rancher" \
+  log "Rancher-Chart erlaubt: $(helm show chart "${repo}/rancher" "${r_args[@]}" 2>/dev/null | grep -E '^kubeVersion:' || echo 'kubeVersion unbekannt'), Cluster: $("$KUBECTL" version -o json 2>/dev/null | jq -r '.serverVersion.gitVersion')"
+  if ! retry 3 30 helm upgrade --install rancher "${repo}/rancher" \
     --namespace cattle-system --create-namespace \
-    --values /root/rancher-values.yaml --wait --timeout 20m "${r_args[@]}"
+    --values /root/rancher-values.yaml --wait --timeout 20m "${r_args[@]}"; then
+    log "HINWEIS: Bei 'chart requires kubeVersion' ist RKE2 neuer als von Rancher unterstützt."
+    log "         rke2_channel (z.B. v1.36) oder rke2_version in terraform.tfvars passend setzen und neu aufbauen."
+    return 1
+  fi
 
   kubectl -n cattle-system rollout status deploy/rancher --timeout=15m
   log "Rancher läuft: https://${RANCHER_HOSTNAME}"

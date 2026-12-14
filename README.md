@@ -412,7 +412,7 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 | `controlplane_count` / `worker_count` | `3` / `2` | Downstream-Topologie |
 | `vm_memory_mb` / `vm_disk_gb` / `vm_vcpu` | `8192` / `20` / `2` | Größe jeder VM |
 | `ssh_user` / `ssh_public_key_path` | `rancher` / `~/.ssh/id_ed25519.pub` | Login in die VMs |
-| `rke2_channel` / `rke2_version` | `stable` / leer | RKE2-Version |
+| `rke2_channel` / `rke2_version` | `v1.36` / leer | RKE2-Version, muss von Rancher unterstützt sein (nicht `stable`) |
 | `rancher_version` / `cert_manager_version` | leer (neueste) | Chart-Versionen pinnen |
 | `rancher_hostname` | `rancher.<IP>.sslip.io` | FQDN der UI |
 | `rancher_ingress_class` | leer | z. B. `nginx` oder `traefik`, falls nötig |
@@ -424,7 +424,7 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 - **`./qs.sh status` zeigt lange „noch nicht per SSH erreichbar“:** In der VM-Konsole (`virsh console rqs-cp-1`) mit `ip a` prüfen, ob die IP gesetzt ist, und ob das Netz `default` wirklich ins LAN bridged.
 - **Eine VM hängt im Bootstrap:** `ssh rancher@<IP> sudo tail -n 50 /var/log/rqs-bootstrap.log`. Nach einer Korrektur mit `sudo systemctl restart rqs-bootstrap` neu starten. Das Skript ist wiederholbar, bis `/var/lib/rqs-bootstrap.done` existiert.
 - **Rancher-UI nicht erreichbar:** auf dem Rancher-Node `sudo kubectl -n cattle-system get ingress,pods`. Falls Traefik statt ingress-nginx läuft, `rancher_ingress_class` setzen und die Rancher-VM neu anlegen (`./qs.sh tf apply -replace='libvirt_domain.vm["rqs-rancher"]' -replace='libvirt_cloudinit_disk.init["rqs-rancher"]'`).
-- **Helm-Fehler „chart requires kubeVersion …“:** `rke2_version` auf eine Version aus der [Rancher Support Matrix](https://www.suse.com/suse-rancher/support-matrix/) setzen.
+- **Helm-Fehler „chart requires kubeVersion: < 1.xx“ im Bootstrap-Log, Port 443 antwortet nicht:** RKE2 ist neuer, als die Rancher-Version erlaubt. Der Channel `stable` kann Rancher voraus sein. `rke2_channel` auf eine unterstützte Minor-Version setzen (Standard `v1.36`, siehe [Rancher Support Matrix](https://www.suse.com/suse-rancher/support-matrix/)) und die Umgebung neu aufbauen (siehe *Umgebung zurücksetzen*). Ein Downgrade einer laufenden VM geht nicht.
 - **`Permission denied` beim VM-Start (Host mit AppArmor):** in `/etc/libvirt/qemu.conf` `security_driver = "none"` setzen und libvirt neu starten.
 - **Eigener `rancher_hostname`:** Er muss für die VMs per DNS auflösbar sein, weil die Rancher-Agents im Downstream-Cluster ihn benutzen. Mit sslip.io (Standard) klappt das automatisch.
 - **`apply` bricht ab, weil Volumes oder VMs `rqs-…` schon existieren:** Es gibt Reste ohne passenden State. Siehe *Umgebung zurücksetzen*, Schritt 4.

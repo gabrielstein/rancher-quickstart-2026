@@ -50,8 +50,8 @@ ip_range_end    = 70
 # Versionen (leer = neueste / Channel)
 #############################################
 
-# rke2_channel         = "stable"
-# rke2_version         = "v1.33.6+rke2r1"
+# rke2_channel         = "v1.36"   # muss von Rancher unterstützt sein (NICHT "stable")
+# rke2_version         = "v1.36.x+rke2r1"
 # rancher_version      = "2.13.1"
 # cert_manager_version = "v1.19.1"
 # rancher_hostname     = "rancher.example.com"
