@@ -41,8 +41,14 @@ variable "network_mode" {
   }
 }
 
+variable "libvirt_network_name" {
+  description = "Vorhandenes libvirt-Netz (forward mode=bridge), an das die VMs angehängt werden (nur network_mode = bridge). Leer = direkt an bridge_name."
+  type        = string
+  default     = "default"
+}
+
 variable "bridge_name" {
-  description = "Name der Linux-Bridge auf dem KVM-Host (nur network_mode = bridge)."
+  description = "Linux-Bridge auf dem KVM-Host. Nur genutzt, wenn libvirt_network_name leer ist."
   type        = string
   default     = "br0"
 }

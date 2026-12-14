@@ -41,7 +41,8 @@ locals {
 ############################################
 
 # Nur im NAT-Modus legt Terraform ein eigenes libvirt-Netz an.
-# Im Bridge-Modus hängen die VMs direkt an der Host-Bridge (z.B. br0) im LAN.
+# Im Bridge-Modus hängen die VMs am vorhandenen libvirt-Netz "default" (forward mode=bridge)
+# bzw. direkt an einer Host-Bridge, wenn libvirt_network_name leer ist.
 resource "libvirt_network" "net" {
   count = local.is_nat ? 1 : 0
 
@@ -135,7 +136,8 @@ resource "libvirt_domain" "vm" {
 
   network_interface {
     network_id     = local.is_nat ? libvirt_network.net[0].id : null
-    bridge         = local.is_nat ? null : var.bridge_name
+    network_name   = (!local.is_nat && var.libvirt_network_name != "") ? var.libvirt_network_name : null
+    bridge         = (!local.is_nat && var.libvirt_network_name == "") ? var.bridge_name : null
     hostname       = local.is_nat ? each.key : null
     addresses      = local.is_nat ? [each.value.ip] : null
     mac            = local.macs[each.key]
