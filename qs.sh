@@ -129,14 +129,18 @@ diag() {
   ips=${1:-$(out node_ips)}
   for ip in $ips; do
     echo "==================== ${ip} ===================="
-    ssh "${SSH_OPTS[@]}" "${user}@${ip}" 'sudo bash -s' << 'EOF' || echo "nicht per SSH erreichbar"
+    ssh "${SSH_OPTS[@]}" "${user}@${ip}" "sudo bash -s -- ${ip}" << 'EOF' || echo "nicht per SSH erreichbar"
+IP=$1
 K=/var/lib/rancher/rke2/bin/kubectl
 KC=/etc/rancher/rke2/rke2.yaml
 if [ -f /var/lib/rqs-bootstrap.done ]; then b=FERTIG; else b="NICHT fertig (rqs-bootstrap: $(systemctl is-active rqs-bootstrap 2>/dev/null))"; fi
 echo "-- $(hostname): Bootstrap $b"
 echo "-- Dienste: rke2-server=$(systemctl is-active rke2-server 2>/dev/null) rke2-agent=$(systemctl is-active rke2-agent 2>/dev/null)"
-echo "-- Lauschende Ports (80/443/6443/9345):"
-ss -tlnH 2>/dev/null | awk '{print $4}' | grep -E ':(80|443|6443|9345)$' | sort -u | sed 's/^/   /' || true
+echo "-- Lauschende Ports (6443 = API, 9345 = RKE2-Supervisor):"
+ss -tlnH 2>/dev/null | awk '{print $4}' | grep -E ':(6443|9345)$' | sort -u | sed 's/^/   /' || true
+echo "-- Ingress 80/443 (hostPort per iptables-NAT, erscheint NICHT in ss):"
+if iptables -t nat -S 2>/dev/null | grep -q -- '--dport 443'; then echo "   NAT-Regel für 443 vorhanden"; else echo "   keine NAT-Regel für 443 (Ingress-Pod läuft nicht auf diesem Node)"; fi
+echo "   HTTPS https://${IP}/ -> HTTP $(curl -sk -o /dev/null --max-time 5 -w '%{http_code}' "https://${IP}/" 2>/dev/null || echo 000)"
 echo "-- Letzte Zeilen /var/log/rqs-bootstrap.log:"
 tail -n 15 /var/log/rqs-bootstrap.log 2>/dev/null | sed 's/^/   /'
 if [ -f "$KC" ] && [ -x "$K" ]; then
@@ -188,7 +192,7 @@ Verwendung: ./qs.sh <befehl>
   check        KVM-Host prüfen (libvirt-Socket, Pool, Netz, SSH-Key, tfvars)
   up           VMs anlegen (terraform init + apply); danach richten sich die VMs selbst ein
   status       Fortschritt des Bootstraps auf allen VMs anzeigen
-  diag [IP]    Diagnose: Bootstrap, Dienste, Ports, Log, Pods, Ingress, Helm (alle VMs oder eine IP)
+  diag [IP]    Diagnose: Bootstrap, Dienste, API-Ports, Ingress (HTTPS-Test), Log, Pods, Helm
   url          Rancher-URL alle 10s prüfen, bis sie online ist
   url --watch  Rancher-URL dauerhaft beobachten (INTERVAL=5 für 5s)
   kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten

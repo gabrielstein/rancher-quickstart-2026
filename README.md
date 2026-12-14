@@ -137,7 +137,7 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh check` | KVM-Host prüfen: libvirt-Socket, Pool, Netz, SSH-Key, tfvars |
 | `./qs.sh up` | VMs anlegen (`terraform init` + `apply`) |
 | `./qs.sh status` | Bootstrap-Fortschritt aller VMs (letzte Logzeile oder FERTIG) |
-| `./qs.sh diag [IP]` | Diagnose aller VMs oder einer IP: Bootstrap, Dienste, Ports 80/443/6443/9345, Log, Pods, Ingress, Helm |
+| `./qs.sh diag [IP]` | Diagnose aller VMs oder einer IP: Bootstrap, Dienste, API-Ports, Ingress (HTTPS-Test), Log, Pods, Helm |
 | `./qs.sh url` | prüft die Rancher-URL alle 10 s, bis sie online ist |
 | `./qs.sh url --watch` | beobachtet die Rancher-URL dauerhaft (`INTERVAL=5 ./qs.sh url --watch`) |
 | `./qs.sh kubectl-access` | richtet kubectl für den Benutzer `rancher` auf bereits laufenden VMs ein |
@@ -216,9 +216,12 @@ Pro VM zeigt `diag`:
 
 - ob der Bootstrap fertig ist
 - den Zustand von `rke2-server` und `rke2-agent`
-- die lauschenden Ports 80, 443, 6443 und 9345
+- die lauschenden Ports 6443 (API) und 9345 (RKE2-Supervisor)
+- den Ingress auf 80/443: NAT-Regel vorhanden? Was antwortet `https://<IP>/`?
 - die letzten 15 Logzeilen
 - Nodes, Pods, die nicht laufen, den Ingress-Controller, die Rancher-Pods und den Ingress sowie die Helm-Releases
+
+> **Port 443 fehlt in `ss -lntp`, das ist normal:** Der RKE2-Ingress-Controller (ingress-nginx oder Traefik) nutzt einen Kubernetes-**hostPort**. Ports 80/443 werden per iptables-NAT in den Ingress-Pod weitergeleitet und lauschen dort im Netz-Namespace des Pods. Darum taucht 443 auf dem Node nie in `ss` oder `netstat` auf. Teste stattdessen mit `curl -sk https://192.168.2.60/` oder `./qs.sh url`.
 
 ### Wichtig: macvtap und der KVM-Host
 
