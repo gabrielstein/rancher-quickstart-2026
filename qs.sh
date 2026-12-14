@@ -265,6 +265,34 @@ $K -n cattle-system logs deploy/cattle-cluster-agent --tail=15 2>&1
 EOF
 }
 
+# DNS-Fix für laufende Cluster: Rancher-Hostname per CoreDNS-hosts auflösen, Agent neu starten
+dns_fix() {
+  local user ip cp
+  user=$(out ssh_user)
+  cp=$(out first_controlplane_ip)
+  for ip in "$(out rancher_ip)" "$cp"; do
+    echo "== ${ip}: CoreDNS-Eintrag schreiben"
+    ssh "${SSH_OPTS[@]}" "${user}@${ip}" 'sudo tee /usr/local/sbin/rqs-bootstrap.sh > /dev/null && sudo chmod 755 /usr/local/sbin/rqs-bootstrap.sh' \
+      < "${TF_DIR}/scripts/bootstrap.sh"
+    ssh "${SSH_OPTS[@]}" "${user}@${ip}" 'sudo /usr/local/sbin/rqs-bootstrap.sh coredns'
+  done
+  echo "== Warte, bis CoreDNS im Downstream-Cluster neu ausgerollt ist, und starte den Agent neu"
+  ssh "${SSH_OPTS[@]}" "${user}@${cp}" 'sudo bash -s' << 'EOF'
+K="/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml"
+sleep 30
+$K -n kube-system rollout status deploy/rke2-coredns-rke2-coredns --timeout=180s 2>&1 || true
+$K -n cattle-system delete pod -l app=cattle-cluster-agent --wait=false 2>&1 || true
+sleep 45
+echo "-- DNS-Test aus einem Pod:"
+. /etc/rqs/env
+$K run rqs-dnstest --rm -i --restart=Never --image=registry.rancher.com/rancher/mirrored-library-busybox:1.36.1 \
+  -- nslookup "$RANCHER_HOSTNAME" 2>&1 | grep -E 'Name|Address|can.t' || echo "(DNS-Test-Pod nicht möglich, siehe Agent-Log)"
+echo "-- Agent:"
+$K -n cattle-system get pods -o wide
+$K -n cattle-system logs deploy/cattle-cluster-agent --tail=5 2>&1
+EOF
+}
+
 usage() {
   cat << 'EOF'
 Verwendung: ./qs.sh <befehl>
@@ -277,6 +305,7 @@ Verwendung: ./qs.sh <befehl>
   url --watch  Rancher-URL dauerhaft beobachten (INTERVAL=5 für 5s)
   kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten
   import       Downstream-Cluster erneut in Rancher importieren (auf cp-1) und Agent-Status zeigen
+  dns-fix      Rancher-Hostname per CoreDNS fest auflösen (Router blockiert private IPs) + Agent neu starten
   cni-cleanup [IP|all]  "no IP addresses available": iptables nachinstallieren, verwaiste
                    Pod-IPs freigeben, Traefik/hängende Pods neu starten (Standard: Rancher-Node)
   kubeconfig   Kubeconfigs von cp-1 und Rancher-Node ins Repo-Verzeichnis holen
@@ -306,6 +335,7 @@ case "${1:-help}" in
   url) shift; url_check "$@" ;;
   kubectl-access) kubectl_access ;;
   import) import_cluster ;;
+  dns-fix) dns_fix ;;
   cni-cleanup) shift; cni_cleanup "$@" ;;
   tf) shift; tf "$@" ;;
   *) usage ;;

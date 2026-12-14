@@ -141,6 +141,7 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh url` | prüft die Rancher-URL alle 10 s, bis sie online ist |
 | `./qs.sh url --watch` | beobachtet die Rancher-URL dauerhaft (`INTERVAL=5 ./qs.sh url --watch`) |
 | `./qs.sh cni-cleanup [IP\|all]` | Reparatur bei „no IP addresses available“: installiert `iptables` nach, gibt verwaiste Pod-IPs frei und startet Traefik und hängende Pods neu. Standard: Rancher-Node, `all` = alle VMs |
+| `./qs.sh dns-fix` | trägt `rancher.<IP>.sslip.io` fest in CoreDNS ein (beide Cluster) und startet den `cattle-cluster-agent` neu. Für bestehende VMs, neue machen das automatisch |
 | `./qs.sh import` | Import des Downstream-Clusters in Rancher erneut ausführen und den Status des `cattle-cluster-agent` zeigen |
 | `./qs.sh kubectl-access` | richtet kubectl für den Benutzer `rancher` auf bereits laufenden VMs ein |
 | `./qs.sh kubeconfig` | holt `kubeconfig-downstream.yaml` und `kubeconfig-rancher.yaml` ins Repo-Verzeichnis |
@@ -435,6 +436,8 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
   1. Downstream-Nodes reparieren, falls dort Pods keine IP bekommen: `./qs.sh cni-cleanup all`
   2. Import erneut ausführen: `./qs.sh import`. Das kopiert das aktuelle `bootstrap.sh` nach cp-1, führt nur den Import aus und zeigt danach Pods und Log des Agents.
   3. Im Agent-Log typische Ursachen: DNS (`rancher.<IP>.sslip.io` nicht auflösbar), CA-Prüfsumme, keine Verbindung zu 192.168.2.60:443. Hast du das `admin`-Passwort in der UI geändert, schlägt der Login fehl. Dann `rancher_admin_password` in `terraform.tfvars` und in `/etc/rqs/env` auf cp-1 anpassen.
+- **Agent-Log: `Could not resolve host: rancher.<IP>.sslip.io`, Cluster bleibt „Pending“:** Viele Router blockieren DNS-Antworten mit privaten IPs (DNS-Rebinding-Schutz). Dann können die Pods den Rancher-Hostnamen nicht auflösen. Neue VMs tragen den Namen deshalb fest in CoreDNS ein (`HelmChartConfig` `rke2-coredns` mit `hosts`-Plugin, Datei `/var/lib/rancher/rke2/server/manifests/rqs-coredns.yaml`). Für laufende VMs: `./qs.sh dns-fix`. Prüfen, ob dein Router der Grund ist: `nslookup rancher.192.168.2.60.sslip.io 192.168.2.1` (leer bzw. Fehler) gegen `nslookup rancher.192.168.2.60.sslip.io 1.1.1.1` (liefert 192.168.2.60). Für den Browser brauchst du dann eventuell einen Eintrag in der hosts-Datei deines Rechners oder eine Ausnahme im Router (z. B. bei der FRITZ!Box: DNS-Rebind-Schutz, Ausnahme `sslip.io`).
+- **`import` scheitert bei `login`:** Du hast das `admin`-Passwort in der Rancher-UI geändert. Neues Passwort in `terraform/terraform.tfvars` und auf cp-1 in `/etc/rqs/env` (`RANCHER_ADMIN_PASSWORD=...`) eintragen. Läuft der Agent einmal, ist kein erneuter Import nötig.
 - **SELinux:** openSUSE Leap 16 nutzt SELinux, die VMs werden für den Quickstart auf `permissive` gesetzt.
 
 ## Hinweise

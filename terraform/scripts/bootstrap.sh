@@ -167,6 +167,56 @@ setup_kubectl_env() {
 }
 
 ############################################
+# CoreDNS: Rancher-Hostname fest auflösen
+############################################
+# Viele Router blockieren DNS-Antworten mit privaten IPs (DNS-Rebinding-Schutz),
+# dann können Pods rancher.<IP>.sslip.io nicht auflösen und der cattle-cluster-agent
+# bleibt hängen. Ein hosts-Eintrag in CoreDNS macht den Quickstart unabhängig davon.
+write_coredns_hosts() {
+  local dir=/var/lib/rancher/rke2/server/manifests
+  mkdir -p "$dir"
+  cat > "$dir/rqs-coredns.yaml" << EOF
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-coredns
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    servers:
+      - zones:
+          - zone: .
+        port: 53
+        plugins:
+          - name: errors
+          - name: health
+            configBlock: |-
+              lameduck 5s
+          - name: ready
+          - name: hosts
+            configBlock: |-
+              ${RANCHER_IP} ${RANCHER_HOSTNAME}
+              fallthrough
+          - name: kubernetes
+            parameters: cluster.local in-addr.arpa ip6.arpa
+            configBlock: |-
+              pods insecure
+              fallthrough in-addr.arpa ip6.arpa
+              ttl 30
+          - name: prometheus
+            parameters: 0.0.0.0:9153
+          - name: forward
+            parameters: . /etc/resolv.conf
+          - name: cache
+            parameters: 30
+          - name: loop
+          - name: reload
+          - name: loadbalance
+EOF
+  log "CoreDNS: ${RANCHER_HOSTNAME} -> ${RANCHER_IP}"
+}
+
+############################################
 # Rancher (nur Rancher-Node)
 ############################################
 install_rancher() {
@@ -308,6 +358,7 @@ main() {
   case "${ROLE}" in
     server)
       write_rke2_config server
+      write_coredns_hosts
       install_rke2 server
       if [ -n "${WAIT_FOR_IP}" ]; then wait_supervisor "${WAIT_FOR_IP}"; fi
       log "rke2-server starten"
@@ -335,9 +386,10 @@ main() {
 }
 
 # ./rqs-bootstrap.sh import  -> nur den Import in Rancher (erneut) ausführen (cp-1)
-if [ "${1:-}" = "import" ]; then
-  import_into_rancher
-  exit $?
-fi
+# ./rqs-bootstrap.sh coredns -> nur den CoreDNS-hosts-Eintrag schreiben (Server-Nodes)
+case "${1:-}" in
+  import) import_into_rancher; exit $? ;;
+  coredns) write_coredns_hosts; exit $? ;;
+esac
 
 main "$@"
