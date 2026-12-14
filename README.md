@@ -13,7 +13,7 @@ Ein einziges `terraform apply` erstellt:
 Die IPs .66–.70 bleiben als Reserve frei (z. B. für zusätzliche Worker). Anschließend wird der 3+2-Cluster automatisch in Rancher **importiert** und ist dort verwaltbar.
 
 ```
-                 LAN 192.168.2.0/24 (KVM-Host, Bridge br0)    
+                 LAN 192.168.2.0/24 (KVM, libvirt-Netz default)
  ┌───────────────────────────────────────────────────────────────────┐
  │  rqs-rancher ── RKE2 (1 Node) ── cert-manager ── Rancher Prime    │
  │        │  verwaltet (Import)                                      │
@@ -48,7 +48,7 @@ Auf dem Rechner, auf dem du Terraform ausführst (idealerweise der KVM-Host selb
 - Ansible-core ≥ 2.16 (`pip install ansible-core`)
 - SSH-Key-Paar, Standard: `~/.ssh/id_ed25519(.pub)` (`ssh-keygen -t ed25519`)
 - Ressourcen: **48 GB RAM** und ca. **120 GB** Platz im Storage-Pool (Disks sind Thin-Provisioned)
-- Eine Linux-Bridge auf dem KVM-Host (Standard `br0`), die am LAN 192.168.2.0/24 hängt (siehe unten)
+- Das libvirt-Netz `default` im Bridge-Modus, das ins LAN 192.168.2.0/24 zeigt (siehe unten)
 - Die IPs **192.168.2.60–70** sind im LAN frei und liegen **außerhalb des DHCP-Bereichs** deines Routers
 - Internetzugang aus dem LAN (Images, RKE2, Helm-Charts, sslip.io-DNS)
 
@@ -79,19 +79,20 @@ nodes = { "rqs-cp-1" = "controlplane - 192.168.2.61", ... }
 
 Da die VMs direkt im LAN hängen, erreichst du Rancher von jedem Rechner im Netz 192.168.2.0/24.
 
-## Netzwerk: Bridge `br0` auf dem KVM-Host
+## Netzwerk: libvirt-Netz `default` (Bridge-Modus)
 
-Die VMs bekommen per cloud-init feste IPs und hängen über die Bridge direkt im LAN. Falls dein Host noch keine Bridge hat, z. B. mit NetworkManager (Interface-Name `enp3s0` anpassen):
+Die VMs hängen am vorhandenen libvirt-Netz **`default`**, das im Bridge-Modus ins LAN 192.168.2.0/24 zeigt. Die festen IPs setzt cloud-init. Prüfen kannst du das Netz mit:
 
 ```bash
-nmcli con add type bridge ifname br0 con-name br0 ipv4.method auto
-nmcli con add type bridge-slave ifname enp3s0 master br0
-nmcli con down "Wired connection 1"; nmcli con up br0
+virsh net-dumpxml default   # erwartet: <forward mode='bridge'/> und <bridge name='...'/>
+virsh net-list --all        # default muss active sein
 ```
 
-Die Host-IP wandert dabei auf `br0`. Mach das am besten über die lokale Konsole, nicht über SSH.
+Andere Varianten über `terraform.tfvars`:
 
-Ohne Bridge geht es auch mit `network_mode = "nat"`. Dann legt Terraform ein eigenes libvirt-NAT-Netz an. Wähle dafür ein anderes Netz als dein LAN (z. B. `network_cidr = "192.168.150.0/24"`), sonst kollidieren die Routen.
+- anderes libvirt-Netz: `libvirt_network_name = "mein-netz"`
+- direkt an eine Host-Bridge ohne libvirt-Netz: `libvirt_network_name = ""` und `bridge_name = "br0"`
+- eigenes NAT-Netz: `network_mode = "nat"` und ein anderes Netz als dein LAN, z. B. `network_cidr = "192.168.150.0/24"`
 
 ## Rancher Prime Key eintragen (VARS-Stelle)
 
@@ -135,7 +136,8 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `storage_pool` | `default` | libvirt-Pool für Disks |
 | `image_url` | openSUSE Leap 16.0 Minimal-VM Cloud | qcow2 mit cloud-init |
 | `network_mode` | `bridge` | `bridge` (LAN über `bridge_name`) oder `nat` |
-| `bridge_name` | `br0` | Bridge auf dem KVM-Host |
+| `libvirt_network_name` | `default` | vorhandenes libvirt-Netz im Bridge-Modus |
+| `bridge_name` | `br0` | Host-Bridge, nur wenn `libvirt_network_name = ""` |
 | `network_cidr` | `192.168.2.0/24` | Netz der VMs |
 | `network_gateway` / `dns_servers` | `192.168.2.1` | Gateway und DNS der VMs |
 | `ip_range_start` / `ip_range_end` | `60` / `70` | IP-Bereich: Rancher = Start, dann CP, dann Worker |
