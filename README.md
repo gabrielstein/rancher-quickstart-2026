@@ -141,6 +141,7 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh url` | prüft die Rancher-URL alle 10 s, bis sie online ist |
 | `./qs.sh url --watch` | beobachtet die Rancher-URL dauerhaft (`INTERVAL=5 ./qs.sh url --watch`) |
 | `./qs.sh cni-cleanup [IP\|all]` | Reparatur bei „no IP addresses available“: installiert `iptables` nach, gibt verwaiste Pod-IPs frei und startet Traefik und hängende Pods neu. Standard: Rancher-Node, `all` = alle VMs |
+| `./qs.sh import` | Import des Downstream-Clusters in Rancher erneut ausführen und den Status des `cattle-cluster-agent` zeigen |
 | `./qs.sh kubectl-access` | richtet kubectl für den Benutzer `rancher` auf bereits laufenden VMs ein |
 | `./qs.sh kubeconfig` | holt `kubeconfig-downstream.yaml` und `kubeconfig-rancher.yaml` ins Repo-Verzeichnis |
 | `./qs.sh output` | Rancher-URL, IPs |
@@ -430,6 +431,10 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 - **Eigener `rancher_hostname`:** Er muss für die VMs per DNS auflösbar sein, weil die Rancher-Agents im Downstream-Cluster ihn benutzen. Mit sslip.io (Standard) klappt das automatisch.
 - **`apply` bricht ab, weil Volumes oder VMs `rqs-…` schon existieren:** Es gibt Reste ohne passenden State. Siehe *Umgebung zurücksetzen*, Schritt 4.
 - **`failed to allocate for range 0: no IP addresses available in range set: 10.42.x.1-10.42.x.254`:** Der Pod-IP-Pool des Nodes ist mit verwaisten Einträgen voll. Häufigste Ursache: **`iptables` fehlt** auf dem Node (openSUSE Leap 16 Minimal hat es nicht). Das CNI-Plugin `portmap` braucht es für die hostPorts 80/443 des Ingress (Traefik). Jeder fehlgeschlagene Versuch reserviert eine Pod-IP und gibt sie nicht frei, bis der Pool leer ist. Neue VMs installieren `iptables` jetzt automatisch. Für laufende VMs: `./qs.sh cni-cleanup all`. Das installiert `iptables`, gibt die verwaisten IPs unter `/var/lib/cni/networks/k8s-pod-network/` frei und startet Traefik und hängende Pods neu.
+- **Downstream-Cluster bleibt in Rancher auf „Pending“:** Den Import macht cp-1 am Ende seines Bootstraps. Es wartet bis zu 1 Stunde auf Rancher, legt den Cluster an und wendet das Registrierungs-Manifest an. Der `cattle-cluster-agent` im Downstream-Cluster verbindet sich dann mit Rancher. „Pending“ heißt: Der Cluster ist angelegt, aber der Agent läuft nicht oder erreicht Rancher nicht.
+  1. Downstream-Nodes reparieren, falls dort Pods keine IP bekommen: `./qs.sh cni-cleanup all`
+  2. Import erneut ausführen: `./qs.sh import`. Das kopiert das aktuelle `bootstrap.sh` nach cp-1, führt nur den Import aus und zeigt danach Pods und Log des Agents.
+  3. Im Agent-Log typische Ursachen: DNS (`rancher.<IP>.sslip.io` nicht auflösbar), CA-Prüfsumme, keine Verbindung zu 192.168.2.60:443. Hast du das `admin`-Passwort in der UI geändert, schlägt der Login fehl. Dann `rancher_admin_password` in `terraform.tfvars` und in `/etc/rqs/env` auf cp-1 anpassen.
 - **SELinux:** openSUSE Leap 16 nutzt SELinux, die VMs werden für den Quickstart auf `permissive` gesetzt.
 
 ## Hinweise

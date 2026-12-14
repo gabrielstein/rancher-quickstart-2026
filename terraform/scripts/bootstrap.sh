@@ -289,7 +289,12 @@ import_into_rancher() {
   log "Import-Manifest anwenden"
   retry 10 15 apply_manifest
   log "Warte, bis '${CLUSTER_NAME}' in Rancher aktiv ist"
-  retry 120 10 cluster_active
+  if ! retry 120 10 cluster_active; then
+    log "Cluster ist nach 20 Minuten nicht aktiv. Zustand des Agents:"
+    "$KUBECTL" -n cattle-system get pods -o wide || true
+    "$KUBECTL" -n cattle-system logs deploy/cattle-cluster-agent --tail=20 || true
+    return 1
+  fi
   log "Cluster '${CLUSTER_NAME}' ist in Rancher importiert und aktiv"
 }
 
@@ -328,5 +333,11 @@ main() {
   touch /var/lib/rqs-bootstrap.done
   log "FERTIG: ${NODE_NAME}"
 }
+
+# ./rqs-bootstrap.sh import  -> nur den Import in Rancher (erneut) ausführen (cp-1)
+if [ "${1:-}" = "import" ]; then
+  import_into_rancher
+  exit $?
+fi
 
 main "$@"

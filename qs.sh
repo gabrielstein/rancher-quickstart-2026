@@ -246,6 +246,25 @@ $K get pods -A --field-selector spec.nodeName=$1 --no-headers \
 EOF
 }
 
+# Import des Downstream-Clusters in Rancher erneut ausführen (auf cp-1)
+import_cluster() {
+  local user cp
+  user=$(out ssh_user)
+  cp=$(out first_controlplane_ip)
+  echo "== Aktuelles bootstrap.sh nach cp-1 (${cp}) kopieren"
+  ssh "${SSH_OPTS[@]}" "${user}@${cp}" 'sudo tee /usr/local/sbin/rqs-bootstrap.sh > /dev/null && sudo chmod 755 /usr/local/sbin/rqs-bootstrap.sh' \
+    < "${TF_DIR}/scripts/bootstrap.sh"
+  echo "== Import starten (Ausgabe auch in /var/log/rqs-bootstrap.log auf cp-1)"
+  ssh "${SSH_OPTS[@]}" "${user}@${cp}" 'sudo /usr/local/sbin/rqs-bootstrap.sh import 2>&1 | sudo tee -a /var/log/rqs-bootstrap.log' || true
+  echo "== Agent im Downstream-Cluster"
+  ssh "${SSH_OPTS[@]}" "${user}@${cp}" 'sudo bash -s' << 'EOF'
+K="/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml"
+$K -n cattle-system get pods -o wide 2>&1
+echo "-- Log cattle-cluster-agent (letzte 15 Zeilen):"
+$K -n cattle-system logs deploy/cattle-cluster-agent --tail=15 2>&1
+EOF
+}
+
 usage() {
   cat << 'EOF'
 Verwendung: ./qs.sh <befehl>
@@ -257,6 +276,7 @@ Verwendung: ./qs.sh <befehl>
   url          Rancher-URL alle 10s prüfen, bis sie online ist
   url --watch  Rancher-URL dauerhaft beobachten (INTERVAL=5 für 5s)
   kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten
+  import       Downstream-Cluster erneut in Rancher importieren (auf cp-1) und Agent-Status zeigen
   cni-cleanup [IP|all]  "no IP addresses available": iptables nachinstallieren, verwaiste
                    Pod-IPs freigeben, Traefik/hängende Pods neu starten (Standard: Rancher-Node)
   kubeconfig   Kubeconfigs von cp-1 und Rancher-Node ins Repo-Verzeichnis holen
@@ -285,6 +305,7 @@ case "${1:-help}" in
   diag) shift; diag "$@" ;;
   url) shift; url_check "$@" ;;
   kubectl-access) kubectl_access ;;
+  import) import_cluster ;;
   cni-cleanup) shift; cni_cleanup "$@" ;;
   tf) shift; tf "$@" ;;
   *) usage ;;
