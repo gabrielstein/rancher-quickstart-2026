@@ -135,12 +135,6 @@ variable "ssh_public_key_path" {
   default     = "~/.ssh/id_ed25519.pub"
 }
 
-variable "ssh_private_key_path" {
-  description = "Privater SSH-Key, den Ansible verwendet."
-  type        = string
-  default     = "~/.ssh/id_ed25519"
-}
-
 ############################################
 # Kubernetes / RKE2
 ############################################
@@ -252,12 +246,8 @@ variable "rancher_admin_password" {
   }
 }
 
-############################################
-# Ablauf
-############################################
-
-variable "run_ansible" {
-  description = "Ansible nach dem Anlegen der VMs automatisch ausführen."
-  type        = bool
-  default     = true
+variable "rancher_ingress_class" {
+  description = "Optional: IngressClass für Rancher (z.B. nginx oder traefik). Leer = Standard des Clusters."
+  type        = string
+  default     = ""
 }

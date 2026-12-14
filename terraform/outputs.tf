@@ -12,14 +12,28 @@ output "nodes" {
   value       = { for name, n in local.nodes : name => "${n.role} - ${n.ip}" }
 }
 
-output "ssh_example" {
-  value = "ssh ${var.ssh_user}@${values(local.controlplanes)[0].ip}"
+output "next_steps" {
+  value = <<-EOT
+    Die VMs richten sich jetzt selbst ein (RKE2 + Rancher, ca. 20-30 Minuten).
+    Fortschritt:  ./qs.sh status
+    Log einer VM: ssh ${var.ssh_user}@${local.cp_first_ip} sudo tail -f /var/log/rqs-bootstrap.log
+    Kubeconfigs:  ./qs.sh kubeconfig
+  EOT
 }
 
-output "kubeconfig_files" {
-  description = "Kubeconfigs, die Ansible ins Repo-Root kopiert."
-  value = {
-    downstream = abspath("${path.module}/../kubeconfig-controlplane.yaml")
-    rancher    = abspath("${path.module}/../kubeconfig-rancher.yaml")
-  }
+# Für qs.sh
+output "node_ips" {
+  value = join(" ", [for name, n in local.nodes : n.ip])
+}
+
+output "ssh_user" {
+  value = var.ssh_user
+}
+
+output "first_controlplane_ip" {
+  value = local.cp_first_ip
+}
+
+output "rancher_ip" {
+  value = local.rancher_ip
 }

@@ -6,12 +6,5 @@
 !*.tfvars.example
 crash.log
 
-# Generiert von Terraform für Ansible (enthält Secrets)
-ansible/inventory/hosts.yml
-ansible/inventory/group_vars/all/terraform.yml
-
-# Kubeconfigs
+# Kubeconfigs (./qs.sh kubeconfig)
 kubeconfig-*.yaml
-
-# Ansible
-*.retry

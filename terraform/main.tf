@@ -12,15 +12,15 @@ locals {
   node_count = 1 + var.controlplane_count + var.worker_count
 
   rancher = {
-    (format("%s-rancher", var.prefix)) = { role = "rancher", ip = cidrhost(var.network_cidr, var.ip_range_start) }
+    (format("%s-rancher", var.prefix)) = { role = "rancher", idx = 0, ip = cidrhost(var.network_cidr, var.ip_range_start) }
   }
   controlplanes = {
     for i in range(var.controlplane_count) :
-    format("%s-cp-%d", var.prefix, i + 1) => { role = "controlplane", ip = cidrhost(var.network_cidr, var.ip_range_start + 1 + i) }
+    format("%s-cp-%d", var.prefix, i + 1) => { role = "controlplane", idx = i, ip = cidrhost(var.network_cidr, var.ip_range_start + 1 + i) }
   }
   workers = {
     for i in range(var.worker_count) :
-    format("%s-worker-%d", var.prefix, i + 1) => { role = "worker", ip = cidrhost(var.network_cidr, var.ip_range_start + 1 + var.controlplane_count + i) }
+    format("%s-worker-%d", var.prefix, i + 1) => { role = "worker", idx = i, ip = cidrhost(var.network_cidr, var.ip_range_start + 1 + var.controlplane_count + i) }
   }
 
   nodes = merge(local.controlplanes, local.workers, local.rancher)
@@ -105,6 +105,8 @@ resource "libvirt_cloudinit_disk" "init" {
     domain         = var.network_domain
     ssh_user       = var.ssh_user
     ssh_public_key = local.ssh_public_key
+    env_b64        = base64encode(local.node_env_file[each.key])
+    bootstrap_b64  = filebase64("${path.module}/scripts/bootstrap.sh")
   })
 
   network_config = templatefile("${path.module}/templates/network_config.yaml.tpl", {
