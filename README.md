@@ -5,11 +5,11 @@ Quickstart für **SUSE Rancher Prime** (oder Rancher Community) auf **KVM**, ang
 - **Nur Terraform nötig, kein Ansible.** Jede VM richtet sich beim ersten Start per **cloud-init** selbst ein.
 - **Läuft direkt auf SL Micro 6.x.** Gibt es kein `terraform`, startet `./qs.sh` Terraform automatisch als **Podman**-Container. Podman ist auf SL Micro vorinstalliert.
 
-| VM | Rolle | IP | RAM | Disk | OS |
-|---|---|---|---|---|---|
-| `rqs-rancher` | Rancher-Management (Single-Node RKE2 + Rancher) | 192.168.2.60 | 8 GB | 20 GB | openSUSE Leap 16.0 |
-| `rqs-cp-1..3` | Downstream RKE2: etcd + Control Plane | 192.168.2.61–63 | 8 GB | 20 GB | openSUSE Leap 16.0 |
-| `rqs-worker-1..2` | Downstream RKE2: Worker | 192.168.2.64–65 | 8 GB | 20 GB | openSUSE Leap 16.0 |
+| VM | Rolle | IP | RAM | vCPU | Disk | OS |
+|---|---|---|---|---|---|---|
+| `rqs-rancher` | Rancher-Management (Single-Node RKE2 + Rancher) | 192.168.2.60 | 8 GB | 4 | 20 GB | openSUSE Leap 16.0 |
+| `rqs-cp-1..3` | Downstream RKE2: etcd + Control Plane | 192.168.2.61–63 | 8 GB | 4 | 20 GB | openSUSE Leap 16.0 |
+| `rqs-worker-1..2` | Downstream RKE2: Worker | 192.168.2.64–65 | 8 GB | 4 | 20 GB | openSUSE Leap 16.0 |
 
 Die IPs .66–.70 bleiben als Reserve frei. Der 3+2-Cluster wird automatisch in Rancher **importiert** und lässt sich dort verwalten.
 
@@ -59,7 +59,7 @@ Die IPs .66–.70 bleiben als Reserve frei. Der 3+2-Cluster wird automatisch in 
 - Storage-Pool `images` und libvirt-Netz `default` (Bridge-Modus ins LAN 192.168.2.0/24)
 - **`podman`** (auf SL Micro vorhanden) **oder** `terraform`/`tofu` im PATH
 - Ein SSH-Key für root: `ssh-keygen -t ed25519`. Er landet in den VMs, damit du dich einloggen kannst.
-- Ressourcen: **48 GB RAM** und ca. **120 GB** im Storage-Pool (Thin-Provisioning)
+- Ressourcen: **48 GB RAM**, **24 vCPUs** (dürfen überbucht sein) und ca. **120 GB** im Storage-Pool (Thin-Provisioning)
 
 **Netz:** Die IPs 192.168.2.60–70 sind frei und liegen außerhalb des DHCP-Bereichs deines Routers. Die VMs haben Internetzugang (openSUSE-Repos, RKE2, Helm-Charts, `registry.rancher.com`, sslip.io-DNS).
 
@@ -413,7 +413,7 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 | `storage_pool` | `images` | libvirt-Pool für Disks |
 | `image_url` | openSUSE Leap 16.0 Minimal-VM Cloud | qcow2 mit cloud-init |
 | `controlplane_count` / `worker_count` | `3` / `2` | Downstream-Topologie |
-| `vm_memory_mb` / `vm_disk_gb` / `vm_vcpu` | `8192` / `20` / `2` | Größe jeder VM |
+| `vm_memory_mb` / `vm_disk_gb` / `vm_vcpu` | `8192` / `20` / `4` | Größe jeder VM |
 | `ssh_user` / `ssh_public_key_path` | `rancher` / `~/.ssh/id_ed25519.pub` | Login in die VMs |
 | `rke2_channel` / `rke2_version` | `v1.36` / leer | RKE2-Version, muss von Rancher unterstützt sein (nicht `stable`) |
 | `rancher_version` / `cert_manager_version` | leer (neueste) | Chart-Versionen pinnen |

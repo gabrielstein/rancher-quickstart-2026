@@ -114,7 +114,7 @@ variable "vm_memory_mb" {
 variable "vm_vcpu" {
   description = "vCPUs pro VM."
   type        = number
-  default     = 2
+  default     = 4
 }
 
 variable "vm_disk_gb" {

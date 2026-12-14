@@ -39,10 +39,10 @@ dns_servers     = ["192.168.2.1"]
 ip_range_start  = 60
 ip_range_end    = 70
 
-# VM-Größen (Vorgabe: 8 GB RAM, 20 GB Disk)
+# VM-Größen (Vorgabe: 8 GB RAM, 4 vCPUs, 20 GB Disk)
 # vm_memory_mb = 8192
 # vm_disk_gb   = 20
-# vm_vcpu      = 2
+# vm_vcpu      = 4
 
 # ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
 
