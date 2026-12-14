@@ -185,21 +185,47 @@ url_check() {
   done
 }
 
-# Verwaiste Pod-IPs (host-local IPAM von Canal) auf einem Node freigeben und hängende Pods neu starten
+# Reparatur "no IP addresses available": iptables nachinstallieren, verwaiste Pod-IPs
+# (host-local IPAM von Canal) freigeben, hängende Pods neu starten.
+# ./qs.sh cni-cleanup            -> Rancher-Node
+# ./qs.sh cni-cleanup <IP>       -> ein Node
+# ./qs.sh cni-cleanup all        -> alle VMs
 cni_cleanup() {
-  local user target kubehost node used
+  local user rancher_ip ip
   user=$(out ssh_user)
-  target=${1:-$(out rancher_ip)}
-  if [ "$target" = "$(out rancher_ip)" ]; then kubehost=$target; else kubehost=$(out first_controlplane_ip); fi
-  node=$(ssh "${SSH_OPTS[@]}" "${user}@${target}" hostname)
-  echo "Node ${node} (${target}), Cluster-API über ${kubehost}"
-  # IPs aller Pods auf diesem Node, die Kubernetes kennt
+  rancher_ip=$(out rancher_ip)
+  if [ "${1:-}" = "all" ]; then
+    for ip in $(out node_ips); do cni_cleanup_node "$user" "$ip" "$rancher_ip"; done
+  else
+    cni_cleanup_node "$user" "${1:-$rancher_ip}" "$rancher_ip"
+  fi
+}
+
+cni_cleanup_node() {
+  local user=$1 target=$2 rancher_ip=$3 kubehost node used
+  if [ "$target" = "$rancher_ip" ]; then kubehost=$target; else kubehost=$(out first_controlplane_ip); fi
+  node=$(ssh "${SSH_OPTS[@]}" "${user}@${target}" hostname) || { echo "${target}: nicht per SSH erreichbar"; return 0; }
+  echo "==== ${node} (${target}), Cluster-API über ${kubehost} ===="
+
+  # 1. iptables sicherstellen (Ursache des Lecks)
+  ssh "${SSH_OPTS[@]}" "${user}@${target}" 'sudo bash -s' << 'EOF'
+if command -v iptables > /dev/null 2>&1; then
+  echo "iptables vorhanden: $(iptables --version)"
+else
+  echo "iptables fehlt -> installieren"
+  zypper -n --gpg-auto-import-keys install iptables > /dev/null && echo "iptables installiert: $(iptables --version)"
+fi
+EOF
+
+  # 2. IPs aller Pods auf diesem Node, die Kubernetes kennt
   used=$(ssh "${SSH_OPTS[@]}" "${user}@${kubehost}" \
     "sudo /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml get pods -A --field-selector spec.nodeName=${node} -o jsonpath='{range .items[*]}{.status.podIP}{\"\\n\"}{end}'" | sort -u | tr '\n' ' ')
+
+  # 3. Verwaiste IP-Reservierungen löschen
   ssh "${SSH_OPTS[@]}" "${user}@${target}" "sudo bash -s -- '${used}'" << 'EOF'
 USED=" $1 "
 DIR=/var/lib/cni/networks/k8s-pod-network
-[ -d "$DIR" ] || { echo "kein $DIR auf $(hostname)"; exit 0; }
+[ -d "$DIR" ] || { echo "kein $DIR"; exit 0; }
 before=$(ls "$DIR" | grep -c '^[0-9]')
 freed=0
 for f in "$DIR"/[0-9]*; do
@@ -209,13 +235,14 @@ for f in "$DIR"/[0-9]*; do
 done
 echo "Pod-IPs belegt vorher: ${before}, freigegeben: ${freed}, jetzt: $(ls "$DIR" | grep -c '^[0-9]')"
 EOF
-  echo "Hängende Pods (ContainerCreating) auf ${node} neu starten:"
+
+  # 4. Traefik-/Ingress-Pods und alle hängenden Pods auf dem Node neu starten
   ssh "${SSH_OPTS[@]}" "${user}@${kubehost}" "sudo bash -s -- ${node}" << 'EOF'
 K="/var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml"
 $K get pods -A --field-selector spec.nodeName=$1 --no-headers \
-  | awk '$4=="ContainerCreating" {print $1, $2}' \
-  | while read -r ns pod; do $K -n "$ns" delete pod "$pod" --wait=false; done
-echo "fertig"
+  | awk '$4=="ContainerCreating" || $2 ~ /traefik|ingress-nginx/ {print $1, $2}' \
+  | sort -u \
+  | while read -r ns pod; do echo "Pod neu starten: $ns/$pod"; $K -n "$ns" delete pod "$pod" --wait=false; done
 EOF
 }
 
@@ -230,7 +257,8 @@ Verwendung: ./qs.sh <befehl>
   url          Rancher-URL alle 10s prüfen, bis sie online ist
   url --watch  Rancher-URL dauerhaft beobachten (INTERVAL=5 für 5s)
   kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten
-  cni-cleanup [IP]  "no IP addresses available": verwaiste Pod-IPs freigeben (Standard: Rancher-Node)
+  cni-cleanup [IP|all]  "no IP addresses available": iptables nachinstallieren, verwaiste
+                   Pod-IPs freigeben, Traefik/hängende Pods neu starten (Standard: Rancher-Node)
   kubeconfig   Kubeconfigs von cp-1 und Rancher-Node ins Repo-Verzeichnis holen
   output       Terraform-Outputs (Rancher-URL, IPs)
   plan         terraform plan

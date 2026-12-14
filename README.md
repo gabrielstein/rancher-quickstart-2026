@@ -140,7 +140,7 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh diag [IP]` | Diagnose aller VMs oder einer IP: Bootstrap, Dienste, API-Ports, Ingress (HTTPS-Test), Log, Pods, Helm |
 | `./qs.sh url` | prüft die Rancher-URL alle 10 s, bis sie online ist |
 | `./qs.sh url --watch` | beobachtet die Rancher-URL dauerhaft (`INTERVAL=5 ./qs.sh url --watch`) |
-| `./qs.sh cni-cleanup [IP]` | gibt verwaiste Pod-IPs auf einem Node frei (Fehler „no IP addresses available“), Standard: Rancher-Node |
+| `./qs.sh cni-cleanup [IP\|all]` | Reparatur bei „no IP addresses available“: installiert `iptables` nach, gibt verwaiste Pod-IPs frei und startet Traefik und hängende Pods neu. Standard: Rancher-Node, `all` = alle VMs |
 | `./qs.sh kubectl-access` | richtet kubectl für den Benutzer `rancher` auf bereits laufenden VMs ein |
 | `./qs.sh kubeconfig` | holt `kubeconfig-downstream.yaml` und `kubeconfig-rancher.yaml` ins Repo-Verzeichnis |
 | `./qs.sh output` | Rancher-URL, IPs |
@@ -429,7 +429,7 @@ Die VMs hängen am vorhandenen libvirt-Netz **`default`** im Bridge-Modus. Die f
 - **`Permission denied` beim VM-Start (Host mit AppArmor):** in `/etc/libvirt/qemu.conf` `security_driver = "none"` setzen und libvirt neu starten.
 - **Eigener `rancher_hostname`:** Er muss für die VMs per DNS auflösbar sein, weil die Rancher-Agents im Downstream-Cluster ihn benutzen. Mit sslip.io (Standard) klappt das automatisch.
 - **`apply` bricht ab, weil Volumes oder VMs `rqs-…` schon existieren:** Es gibt Reste ohne passenden State. Siehe *Umgebung zurücksetzen*, Schritt 4.
-- **`failed to allocate for range 0: no IP addresses available in range set: 10.42.x.1-10.42.x.254`:** Der Pod-IP-Pool des Nodes ist mit verwaisten Einträgen voll. Das passiert, wenn Pod-Sandboxen oft fehlschlagen und neu versucht werden (Canal, host-local IPAM unter `/var/lib/cni/networks/k8s-pod-network/`). Abhilfe: `./qs.sh cni-cleanup 192.168.2.60` (oder die IP des betroffenen Nodes). Der Befehl gibt alle IPs frei, die zu keinem Pod gehören, und startet Pods in `ContainerCreating` neu. Kommt der Fehler wieder, zeigt `sudo journalctl -u rke2-server | grep -i "failed to destroy network"` auf dem Node die eigentliche Ursache.
+- **`failed to allocate for range 0: no IP addresses available in range set: 10.42.x.1-10.42.x.254`:** Der Pod-IP-Pool des Nodes ist mit verwaisten Einträgen voll. Häufigste Ursache: **`iptables` fehlt** auf dem Node (openSUSE Leap 16 Minimal hat es nicht). Das CNI-Plugin `portmap` braucht es für die hostPorts 80/443 des Ingress (Traefik). Jeder fehlgeschlagene Versuch reserviert eine Pod-IP und gibt sie nicht frei, bis der Pool leer ist. Neue VMs installieren `iptables` jetzt automatisch. Für laufende VMs: `./qs.sh cni-cleanup all`. Das installiert `iptables`, gibt die verwaisten IPs unter `/var/lib/cni/networks/k8s-pod-network/` frei und startet Traefik und hängende Pods neu.
 - **SELinux:** openSUSE Leap 16 nutzt SELinux, die VMs werden für den Quickstart auf `permissive` gesetzt.
 
 ## Hinweise

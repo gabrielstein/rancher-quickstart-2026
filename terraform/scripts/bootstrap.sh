@@ -39,7 +39,9 @@ json_str() { jq -Rn --arg v "$1" '$v'; }
 ############################################
 prepare_os() {
   log "Betriebssystem vorbereiten"
-  retry 10 15 zypper -n --gpg-auto-import-keys install curl tar gzip openssl jq
+  # iptables wird vom CNI-Plugin "portmap" für hostPorts (Ingress 80/443) gebraucht.
+  # Fehlt es, schlägt jede Ingress-Pod-Sandbox fehl und verbraucht dabei eine Pod-IP.
+  retry 10 15 zypper -n --gpg-auto-import-keys install curl tar gzip openssl jq iptables
 
   local e name
   IFS=';' read -ra entries <<< "${ALL_HOSTS}"
