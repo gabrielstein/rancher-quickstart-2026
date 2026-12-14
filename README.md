@@ -79,6 +79,51 @@ nodes = { "rqs-cp-1" = "controlplane - 192.168.2.61", ... }
 
 Da die VMs direkt im LAN hängen, erreichst du Rancher von jedem Rechner im Netz 192.168.2.0/24.
 
+## KVM-Host mit SL Micro 6.x (modulare libvirt-Dienste)
+
+SL Micro startet libvirt nicht als einzelnen `libvirtd`, sondern als modulare Dienste (`virtqemud`, `virtnetworkd`, `virtstoraged`, …). Diese lauschen auf eigenen Sockets wie `/var/run/libvirt/virtqemud-sock`. Den klassischen Socket `/var/run/libvirt/libvirt-sock`, den der Terraform-Provider erwartet, stellt erst **`virtproxyd`** bereit. Fehlt er, bricht Terraform so ab:
+
+```
+failed to connect: dial unix /var/run/libvirt/libvirt-sock: connect: no such file or directory
+```
+
+Lösung auf dem SL-Micro-Host (als root):
+
+```bash
+# virtproxyd + benötigte Treiber-Dienste aktivieren
+systemctl enable --now virtproxyd.socket virtproxyd-ro.socket virtproxyd-admin.socket
+systemctl enable --now virtqemud.socket virtnetworkd.socket virtstoraged.socket
+
+# prüfen
+ls -l /var/run/libvirt/libvirt-sock
+virsh -c qemu:///system list --all
+virsh -c qemu:///system pool-list --all     # Pool "default" muss existieren und aktiv sein
+virsh -c qemu:///system net-list --all      # Netz "default" muss aktiv sein
+```
+
+Fehlt die Unit `virtproxyd`, ist das Paket nicht installiert. SL Micro ist ein transaktionales System, deshalb so nachinstallieren und neu starten:
+
+```bash
+transactional-update pkg install libvirt-daemon-proxy
+reboot
+```
+
+Fehlt der Storage-Pool `default`:
+
+```bash
+mkdir -p /var/lib/libvirt/images
+virsh pool-define-as default dir --target /var/lib/libvirt/images
+virsh pool-build default && virsh pool-start default && virsh pool-autostart default
+```
+
+Läuft Terraform nicht auf dem SL-Micro-Host selbst, sondern auf deinem Arbeitsrechner, dann in `terraform.tfvars`:
+
+```hcl
+libvirt_uri = "qemu+ssh://root@<SL-MICRO-IP>/system"
+```
+
+Der lockd-Plugin unter `/usr/lib64/libvirt/lock-driver/` hat mit diesem Fehler nichts zu tun. Er regelt nur Sperren auf VM-Disks und braucht hier keine Änderung.
+
 ## Netzwerk: libvirt-Netz `default` (Bridge-Modus)
 
 Die VMs hängen am vorhandenen libvirt-Netz **`default`**, das im Bridge-Modus ins LAN 192.168.2.0/24 zeigt. Die festen IPs setzt cloud-init. Prüfen kannst du das Netz mit:
@@ -174,6 +219,7 @@ make down       # alles wieder löschen (VMs, Disks, ggf. NAT-Netz)
 
 ## Troubleshooting
 
+- **`dial unix /var/run/libvirt/libvirt-sock: no such file or directory`:** modulare libvirt-Dienste ohne `virtproxyd` (z. B. SL Micro). Siehe Abschnitt *KVM-Host mit SL Micro 6.x*.
 - **`Permission denied` beim Start der VMs (Ubuntu/Debian-Host mit AppArmor):** in `/etc/libvirt/qemu.conf` `security_driver = "none"` setzen und `systemctl restart libvirtd`.
 - **VM bootet nicht / Kernel-Panic:** Leap 16 benötigt x86-64-v2. Die VMs nutzen `host-passthrough`, der Host-CPU muss das unterstützen. Alternativ `image_url` auf ein Leap-15.6-Cloud-Image setzen.
 - **Rancher-UI nicht erreichbar:** `kubectl -n cattle-system get ingress,pods` auf dem Rancher-Node prüfen. Falls dein RKE2 Traefik statt ingress-nginx nutzt und die Ingress ohne Klasse nicht annimmt, in `ansible/inventory/group_vars/all/defaults.yml` `rancher_ingress_class` setzen (z. B. `traefik` oder `nginx`) und `make ansible` ausführen.
