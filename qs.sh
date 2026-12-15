@@ -293,6 +293,126 @@ $K -n cattle-system logs deploy/cattle-cluster-agent --tail=5 2>&1
 EOF
 }
 
+# Rancher aktualisieren (Helm-Upgrade auf dem Rancher-Node)
+#   ./qs.sh rancher-upgrade            -> installierte + verfügbare Versionen anzeigen
+#   ./qs.sh rancher-upgrade 2.15.5     -> auf diese Version aktualisieren
+#   ./qs.sh rancher-upgrade latest     -> auf die neueste Version
+#   YES=1 überspringt die Rückfrage, FORCE=1 erlaubt das Überspringen einer Minor-Version
+rancher_upgrade() {
+  local user ip target answer
+  user=$(out ssh_user)
+  ip=$(out rancher_ip)
+  target=${1:-}
+  if [ -n "$target" ] && [ "${YES:-0}" != "1" ]; then
+    read -r -p "Rancher auf '${target}' aktualisieren? Die UI ist dabei einige Minuten nicht erreichbar. [j/N] " answer
+    case "$answer" in j | J | y | Y) ;; *) echo "abgebrochen"; return 0 ;; esac
+  fi
+  ssh "${SSH_OPTS[@]}" "${user}@${ip}" "sudo FORCE=${FORCE:-0} bash -s -- '${target}'" << 'EOF'
+set -euo pipefail
+. /etc/rqs/env
+export KUBECONFIG=/etc/rancher/rke2/rke2.yaml
+export PATH=/usr/local/bin:/var/lib/rancher/rke2/bin:$PATH
+TARGET=${1:-}
+if [ "$RANCHER_EDITION" = "prime" ]; then REPO=rancher-prime; else REPO=rancher-stable; fi
+
+helm repo update > /dev/null
+CUR=$(helm list -n cattle-system -f '^rancher$' -o json | jq -r '.[0].chart // ""' | sed 's/^rancher-//')
+K8S=$(kubectl version -o json | jq -r '.serverVersion.gitVersion')
+echo "Installiert: Rancher ${CUR:-?} (${RANCHER_EDITION}), Kubernetes ${K8S}"
+echo "Verfügbar in ${REPO} (neueste 10):"
+helm search repo "${REPO}/rancher" --versions | head -n 11 | sed 's/^/   /' || true
+
+if [ -z "$TARGET" ]; then
+  echo
+  echo "Upgrade starten mit:  ./qs.sh rancher-upgrade <VERSION>   oder   ./qs.sh rancher-upgrade latest"
+  exit 0
+fi
+if [ "$TARGET" = "latest" ]; then
+  TARGET=$(helm search repo "${REPO}/rancher" -o json | jq -r '.[0].version')
+fi
+TARGET=${TARGET#v}
+if [ "$TARGET" = "$CUR" ]; then echo "Rancher ist bereits auf ${TARGET}."; exit 0; fi
+if ! helm show chart "${REPO}/rancher" --version "$TARGET" > /dev/null 2>&1; then
+  echo "FEHLER: Version ${TARGET} gibt es in ${REPO} nicht."; exit 1
+fi
+
+# Upgrade-Pfad: kein Downgrade, keine Minor-Version überspringen
+cmin=$(echo "$CUR" | cut -d. -f2); tmin=$(echo "$TARGET" | cut -d. -f2)
+if [ "$tmin" -lt "$cmin" ]; then echo "FEHLER: Downgrade von ${CUR} auf ${TARGET} wird nicht unterstützt."; exit 1; fi
+if [ $((tmin - cmin)) -gt 1 ] && [ "${FORCE:-0}" != "1" ]; then
+  echo "FEHLER: ${CUR} -> ${TARGET} überspringt eine Minor-Version. Rancher bitte Minor für Minor aktualisieren"
+  echo "        (z.B. erst auf die neueste 2.$((cmin + 1)).x). Mit FORCE=1 trotzdem ausführen."
+  exit 1
+fi
+echo "Chart ${TARGET} erlaubt Kubernetes: $(helm show chart "${REPO}/rancher" --version "$TARGET" | awk -F': ' '/^kubeVersion:/{print $2}')"
+
+# Sicherung
+B=/root/rancher-upgrade-backup-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$B"; chmod 700 "$B"
+helm get values rancher -n cattle-system -o yaml > "$B/helm-values.yaml"
+kubectl get settings.management.cattle.io -o yaml > "$B/settings.yaml" 2> /dev/null || true
+echo "Sicherung der Helm-Werte und Settings: $B"
+
+if [ -f /root/rancher-values.yaml ]; then VALS=(--values /root/rancher-values.yaml); else VALS=(--reuse-values); fi
+
+echo "Prüflauf (dry-run) ..."
+helm upgrade rancher "${REPO}/rancher" -n cattle-system --version "$TARGET" "${VALS[@]}" --dry-run > /dev/null
+
+echo "Upgrade ${CUR} -> ${TARGET} läuft (bis zu 20 Minuten) ..."
+helm upgrade rancher "${REPO}/rancher" -n cattle-system --version "$TARGET" "${VALS[@]}" --wait --timeout 20m
+kubectl -n cattle-system rollout status deploy/rancher --timeout=15m
+sed -i "s/^RANCHER_VERSION=.*/RANCHER_VERSION='${TARGET}'/" /etc/rqs/env
+echo "FERTIG: Rancher läuft jetzt mit ${TARGET}."
+echo "Hinweis: Die Agents im Downstream-Cluster aktualisiert Rancher in den nächsten Minuten selbst."
+EOF
+  if [ -n "$target" ]; then
+    echo "Für neue Builds 'rancher_version' in terraform/terraform.tfvars passend setzen."
+    url_check
+  fi
+}
+
+# VMs mit dem KVM-Host starten und beim Herunterfahren sauber stoppen (lokal auf dem KVM-Host, als root)
+autostart() {
+  local vm svc f=/etc/sysconfig/libvirt-guests
+  if ! command -v virsh > /dev/null 2>&1; then
+    echo "virsh nicht gefunden. 'autostart' muss auf dem KVM-Host selbst laufen." >&2
+    return 1
+  fi
+  if [ "$(id -u)" != "0" ]; then echo "Bitte als root ausführen." >&2; return 1; fi
+
+  echo "== libvirt-Dienste beim Booten starten (nicht nur per Socket)"
+  if systemctl list-unit-files virtqemud.service > /dev/null 2>&1 && systemctl list-unit-files virtqemud.service | grep -q virtqemud; then
+    for svc in virtqemud virtnetworkd virtstoraged virtproxyd; do
+      systemctl list-unit-files "${svc}.service" | grep -q "$svc" && systemctl enable "${svc}.service" && echo "   ${svc}.service aktiviert"
+    done
+  elif systemctl list-unit-files libvirtd.service | grep -q libvirtd; then
+    systemctl enable libvirtd.service && echo "   libvirtd.service aktiviert"
+  fi
+
+  echo "== Netz und Storage-Pool automatisch starten"
+  virsh -c qemu:///system net-autostart default > /dev/null && echo "   Netz 'default'"
+  virsh -c qemu:///system pool-autostart "${STORAGE_POOL}" > /dev/null && echo "   Pool '${STORAGE_POOL}'"
+
+  echo "== VMs automatisch starten"
+  for vm in $(virsh -c qemu:///system list --all --name | grep '^rqs-'); do
+    virsh -c qemu:///system autostart "$vm" > /dev/null && echo "   ${vm}"
+  done
+
+  echo "== VMs beim Herunterfahren des Hosts sauber stoppen (libvirt-guests)"
+  if systemctl list-unit-files libvirt-guests.service | grep -q libvirt-guests; then
+    touch "$f"
+    for kv in ON_BOOT=ignore ON_SHUTDOWN=shutdown SHUTDOWN_TIMEOUT=300 PARALLEL_SHUTDOWN=6; do
+      if grep -q "^${kv%%=*}=" "$f"; then sed -i "s/^${kv%%=*}=.*/${kv}/" "$f"; else echo "$kv" >> "$f"; fi
+    done
+    systemctl enable libvirt-guests.service > /dev/null 2>&1 && echo "   libvirt-guests aktiviert (Herunterfahren statt hartem Stopp, max. 300 s)"
+  else
+    echo "   libvirt-guests.service nicht vorhanden. VMs werden beim Herunterfahren hart gestoppt."
+  fi
+
+  echo "== Status"
+  virsh -c qemu:///system list --all --autostart | grep -E 'Name|rqs-' || true
+}
+
 usage() {
   cat << 'EOF'
 Verwendung: ./qs.sh <befehl>
@@ -306,6 +426,8 @@ Verwendung: ./qs.sh <befehl>
   kubectl-access  kubectl für den SSH-Benutzer (rancher) auf laufenden VMs einrichten
   import       Downstream-Cluster erneut in Rancher importieren (auf cp-1) und Agent-Status zeigen
   dns-fix      Rancher-Hostname per CoreDNS fest auflösen (Router blockiert private IPs) + Agent neu starten
+  rancher-upgrade [VERSION|latest]  Rancher aktualisieren (ohne Version: verfügbare Versionen anzeigen)
+  autostart    VMs mit dem KVM-Host starten und beim Herunterfahren sauber stoppen (auf dem Host, als root)
   cni-cleanup [IP|all]  "no IP addresses available": iptables nachinstallieren, verwaiste
                    Pod-IPs freigeben, Traefik/hängende Pods neu starten (Standard: Rancher-Node)
   kubeconfig   Kubeconfigs von cp-1 und Rancher-Node ins Repo-Verzeichnis holen
@@ -318,7 +440,9 @@ Umgebungsvariablen:
   TF_IMAGE  Terraform-Container-Image (Podman), Standard docker.io/hashicorp/terraform:latest
   TF_BIN    eigenes Terraform/OpenTofu-Binary erzwingen
   SSH_KEY   privater SSH-Key für status/kubeconfig
-  STORAGE_POOL  Storage-Pool für ./qs.sh check (Standard: images)
+  STORAGE_POOL  Storage-Pool für check/autostart (Standard: images)
+  YES=1     rancher-upgrade ohne Rückfrage
+  FORCE=1   rancher-upgrade darf eine Minor-Version überspringen
 EOF
 }
 
@@ -337,6 +461,8 @@ case "${1:-help}" in
   import) import_cluster ;;
   dns-fix) dns_fix ;;
   cni-cleanup) shift; cni_cleanup "$@" ;;
+  rancher-upgrade) shift; rancher_upgrade "$@" ;;
+  autostart) autostart ;;
   tf) shift; tf "$@" ;;
   *) usage ;;
 esac

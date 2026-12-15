@@ -141,6 +141,8 @@ Ohne Key (`rancher_prime_registration_code = ""`) wird Prime trotzdem installier
 | `./qs.sh url` | prüft die Rancher-URL alle 10 s, bis sie online ist |
 | `./qs.sh url --watch` | beobachtet die Rancher-URL dauerhaft (`INTERVAL=5 ./qs.sh url --watch`) |
 | `./qs.sh cni-cleanup [IP\|all]` | Reparatur bei „no IP addresses available“: installiert `iptables` nach, gibt verwaiste Pod-IPs frei und startet Traefik und hängende Pods neu. Standard: Rancher-Node, `all` = alle VMs |
+| `./qs.sh rancher-upgrade [VERSION\|latest]` | Rancher aktualisieren. Ohne Version: installierte und verfügbare Versionen anzeigen |
+| `./qs.sh autostart` | VMs mit dem KVM-Host starten und beim Herunterfahren sauber stoppen (auf dem Host, als root) |
 | `./qs.sh dns-fix` | trägt `rancher.<IP>.sslip.io` fest in CoreDNS ein (beide Cluster) und startet den `cattle-cluster-agent` neu. Für bestehende VMs, neue machen das automatisch |
 | `./qs.sh import` | Import des Downstream-Clusters in Rancher erneut ausführen und den Status des `cattle-cluster-agent` zeigen |
 | `./qs.sh kubectl-access` | richtet kubectl für den Benutzer `rancher` auf bereits laufenden VMs ein |
@@ -236,6 +238,50 @@ Dann gilt:
 - Abhilfe: `qs.sh` von einem anderen LAN-Rechner aus nutzen (das Repo dort klonen und `terraform.tfstate` mitkopieren), oder auf dem Host eine Linux-Bridge `br0` einrichten und in `terraform.tfvars` `libvirt_network_name = ""` mit `bridge_name = "br0"` setzen.
 
 Mit einer Linux-Bridge (`<bridge name='br0'/>` im Netz `default`) erreicht auch der Host die VMs.
+
+## Rancher aktualisieren
+
+```bash
+./qs.sh rancher-upgrade            # installierte und verfügbare Versionen anzeigen
+./qs.sh rancher-upgrade 2.15.5     # auf eine bestimmte Version
+./qs.sh rancher-upgrade latest     # auf die neueste Version im Repo
+```
+
+Ablauf auf dem Rancher-Node:
+
+1. `helm repo update`, dann installierte Version, Kubernetes-Version und die 10 neuesten Chart-Versionen anzeigen.
+2. Upgrade-Pfad prüfen: kein Downgrade und **keine Minor-Version überspringen** (z. B. 2.13 → 2.15 nur über 2.14). Mit `FORCE=1` lässt sich das übergehen, was nicht empfohlen ist.
+3. Die Kubernetes-Versionen anzeigen, die das neue Chart erlaubt.
+4. Sicherung von Helm-Werten und Rancher-Settings nach `/root/rancher-upgrade-backup-<Datum>/`.
+5. Prüflauf (`helm upgrade --dry-run`), dann das Upgrade mit denselben Werten (`/root/rancher-values.yaml`: Hostname, Prime-Registrierung, Registry).
+6. Warten, bis Rancher läuft, danach automatisch `./qs.sh url`.
+
+Vor dem Upgrade fragt der Befehl nach. `YES=1 ./qs.sh rancher-upgrade latest` fragt nicht. Die `cattle-cluster-agent`s im Downstream-Cluster aktualisiert Rancher danach selbst.
+
+**Vorher:**
+- Die [Release Notes](https://github.com/rancher/rancher/releases) und die [Support Matrix](https://www.suse.com/suse-rancher/support-matrix/) lesen.
+- Prüfen, ob die neue Version deine Kubernetes-Version (RKE2) unterstützt. Andernfalls bricht schon der Prüflauf ab, und es ändert sich nichts.
+- Für Produktion vorher ein Backup mit dem *Rancher Backup Operator* machen.
+
+Damit neue Builds dieselbe Version bekommen, setz anschließend `rancher_version` in `terraform/terraform.tfvars`.
+
+## VMs mit dem KVM-Host starten
+
+Terraform setzt für alle VMs `autostart`. Auf **SL Micro** laufen die libvirt-Dienste aber nur per Socket-Aktivierung. Dann startet beim Booten niemand die VMs. Einmalig auf dem KVM-Host als root:
+
+```bash
+./qs.sh autostart
+```
+
+Das macht:
+
+- **libvirt-Dienste beim Booten starten:** `virtqemud`, `virtnetworkd`, `virtstoraged` und `virtproxyd` als Dienst aktivieren, bzw. `libvirtd` auf SLE Micro 5.x.
+- **Netz und Pool automatisch starten:** Netz `default` und Pool `images` mit `net-autostart` und `pool-autostart`.
+- **VMs automatisch starten:** `virsh autostart` für alle `rqs-`-VMs.
+- **Sauber herunterfahren:** `libvirt-guests` so einstellen, dass die VMs beim Herunterfahren des Hosts **ordentlich heruntergefahren** werden (`ON_SHUTDOWN=shutdown`, bis zu 300 s) und nicht hart gestoppt. Das schützt etcd. `ON_BOOT=ignore`, denn das Starten übernimmt autostart.
+- **Status:** am Ende `virsh list --all --autostart`.
+
+Nach einem Neustart des Hosts sind die VMs nach wenigen Minuten wieder da. RKE2 startet von selbst, Rancher ist nach ca. 3–5 Minuten erreichbar (`./qs.sh url`). Testen kannst du das mit einem Reboot des Hosts und danach `virsh list --all`.
 
 ## Umgebung zurücksetzen (Reset)
 
